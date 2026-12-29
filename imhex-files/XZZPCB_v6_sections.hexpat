@@ -2,28 +2,22 @@
 #pragma endian little
 #pragma pattern_limit 6000000
 
-// Standalone view of the trailing "v6v6555v6v6" metadata: run this directly on
-// an extracted PCB_Files_Meta/*_metadatav6.pcb file or a Section_Examples/
-// *.section.bin fragment (the full XZZPCB.hexpat can only reach this region on a
-// whole de-xored .pcb). The parser below is kept byte-for-byte identical to the
-// v6 section block inside XZZPCB.hexpat - edit both together.
-//
-// Section labels and record fields mirror the canonical Python parser
-// XZZ-Downloader/xzz/obdata.py (sub_header_types + return_* functions). Unlike
-// obdata (which builds a dict and drops blank / non-matching lines), this tiles
-// the bytes into an ordered record per line. See Section_Patterns/PATTERNS.md.
+// Standalone view of the trailing "v6v6555v6v6" metadata, for a file holding only
+// that region or a single section. Use XZZPCB.hexpat on a whole de-xored .pcb.
 //
 // Layout:
-//   "v6v6555v6v6" <term?>              marker line (optional CR/LF), may be absent
-//   ( "===" <header> <term> <body> )*  sections, back to back, until EOF
-// <term> is CRLF (0d 0a), LF (0a) or CR (0d). A body runs to the next "==="
-// (no body ever contains "===") or EOF.
+//   "v6v6555v6v6" <line end?>              marker, may be absent
+//   ( "===" <header> <line end> <body> )*  sections, back to back, until EOF
+// A line end is CR, LF or CRLF. A body runs to the next "===" or EOF. Labels and
+// record fields match obdata.py.
+//
+// The parser below is identical in XZZPCB.hexpat, XZZPCB Decrypted.hexpat and this
+// file: edit all three together.
 
 import std.mem;
 
-// End offset (exclusive) of the section body currently being parsed. Set by
-// v6_section_s just before it parses the body; read by the per-line structs so
-// they never run past the body into the next "===".
+// End offset (exclusive) of the section body being parsed. Set by v6_section_s;
+// the line structs read it so they never run into the next "===".
 u128 v6_body_end;
 
 // Offset of the next "===" at or after `pos`, or the file size if none remain.
@@ -32,227 +26,217 @@ fn v6_next_sep(u128 pos) {
     if (pos >= total)
         return total;
     s128 hit = std::mem::find_sequence_in_range(0, pos, total, 0x3D, 0x3D, 0x3D);
-    if (hit < 0 || u128(hit) > total)
+    if (hit < 0)
         return total;
     return u128(hit);
 };
 
-// obdata.py section label, from the header bytes at `addr`. An empty header
-// (the byte after "===" is already CR/LF) is obdata's "Part data".
-fn v6_section_kind(u128 addr) {
-    u8 lead = std::mem::read_unsigned(addr, 1);
-    if (lead == 0x0A || lead == 0x0D) return "Part data";
-    if (lead == 0x52) return "RFFE";
-    if (lead == 0x50) return "PCB Attachment";
-    if (lead == 0xB5) return "Voltage";
-    if (lead == 0xD0) return "Signal";
-    if (lead == 0xD4) return "Schematic";
-    if (lead == 0xD7) {
-        u8 tail = std::mem::read_unsigned(addr + 4, 1);
-        if (tail == 0xCD) return "Resistance diagram";
-        if (tail == 0xB1) return "Resistance table";
-        return "Resistance";
-    }
-    return "unknown";
+// Offset of the first `value` byte in [start, to), or `to` if there is none.
+fn v6_find(u128 start, u128 to, u8 value) {
+    if (start >= to)
+        return to;
+    s128 hit = std::mem::find_sequence_in_range(0, start, to, value);
+    if (hit < 0)
+        return to;
+    return u128(hit);
 };
 
-// Body decoder to use, from the header bytes at `addr`:
-//   0 = opaque   (PCB Attachment / RFFE JSON, or unknown)
-//   1 = voltage             key=value  -> {net, voltage}
-//   2 = resistance / table  return_diode_readings -> {reading, net, pin} | {net, reading}
-//   3 = schematic           single path string
-//   4 = resistance diagram  key=value  -> {net, reading}
-//   5 = signal              key=value (value may contain '=') -> {signal, description}
-//   6 = part data           whitespace -> {part_name, line_description, part_pad_size}
-fn v6_body_shape(u128 addr) {
-    u8 lead = std::mem::read_unsigned(addr, 1);
-    if (lead == 0x0A || lead == 0x0D) return 6;   // empty header -> Part data
-    if (lead == 0xB5) return 1;                   // Voltage
-    if (lead == 0xD0) return 5;                   // Signal
-    if (lead == 0xD4) return 3;                   // Schematic
-    if (lead == 0xD7) {
-        u8 tail = std::mem::read_unsigned(addr + 4, 1);
-        if (tail == 0xCD) return 4;               // Resistance diagram
-        if (tail == 0xB1) return 2;               // Resistance table
-        return 2;                                 // Resistance
-    }
-    return 0;                                     // RFFE / PCB Attachment / unknown
+fn v6_is_space(u128 pos) {
+    u8 value = std::mem::read_unsigned(pos, 1);
+    return value == 0x20 || (value >= 0x09 && value <= 0x0D);
 };
 
-// The CR/LF run that ends a "===" header line, plus any blank lines right after
-// it, so the first body record starts on real content (some bodies use "\n\n"
-// between records; CR-only occurs on some PCB附加).
-struct v6_line_end_s {
-    u8 crlf[while(!std::mem::eof()
-        && (std::mem::read_unsigned($, 1) == 0x0D
-            || std::mem::read_unsigned($, 1) == 0x0A))] [[hidden]];
+fn v6_skip_space(u128 start, u128 to) {
+    u128 pos = start;
+    while (pos < to && v6_is_space(pos))
+        pos = pos + 1;
+    return pos;
+};
+
+fn v6_find_space(u128 start, u128 to) {
+    u128 pos = start;
+    while (pos < to && !v6_is_space(pos))
+        pos = pos + 1;
+    return pos;
+};
+
+// `to` moved back over any trailing whitespace.
+fn v6_trim_end(u128 start, u128 to) {
+    u128 pos = to;
+    while (pos > start && v6_is_space(pos - 1))
+        pos = pos - 1;
+    return pos;
+};
+
+// End of the line's text. Lines split on LF only, so the CR of a CRLF counts as
+// trailing whitespace.
+fn v6_text_end(u128 pos) {
+    return v6_trim_end(pos, v6_find(pos, v6_body_end, 0x0A));
+};
+
+// Section label, from the exact header bytes (GB2312 / ASCII). These are the
+// sub_header_types of obdata.py.
+fn v6_section_kind(u128 addr, u128 length) {
+    if (length == 0) return "Part data";
+    str header = std::mem::read_string(addr, length);
+    if (header == "PCB\xB8\xBD\xBC\xD3") return "PCB Attachment";
+    if (header == "\xD0\xC5\xBA\xC5") return "Signal";
+    if (header == "\xD0\xC5\xBA\xC5   ") return "Signal";
+    if (header == "RFFE") return "RFFE";
+    if (header == "\xD7\xE8\xD6\xB5") return "Resistance";
+    if (header == "\xB5\xE7\xD1\xB9") return "Voltage";
+    if (header == "\xD7\xE8\xD6\xB5\xCD\xBC") return "Resistance diagram";
+    if (header == "\xD4\xAD\xC0\xED\xCD\xBC") return "Schematic";
+    if (header == "\xD7\xE8\xD6\xB5\xB1\xED") return "Resistance table";
+    return "Unknown section";
+};
+
+// True for "key=value" with both sides present. `single` also rejects a second
+// '=', which only Signal values may contain.
+fn v6_is_pair(u128 start, u128 to, bool single) {
+    u128 equals = v6_find(start, to, 0x3D);
+    if (equals == start || equals + 1 >= to)
+        return false;
+    return !single || v6_find(equals + 1, to, 0x3D) == to;
+};
+
+// True for "=reading=net(pin)"; the reading may be empty.
+fn v6_is_pin_reading(u128 start, u128 to) {
+    if (std::mem::read_unsigned(start, 1) != 0x3D)
+        return false;
+    u128 equals = v6_find(start + 1, to, 0x3D);
+    u128 open = v6_find(equals + 1, to, 0x28);
+    u128 close = v6_find(open + 1, to, 0x29);
+    return open > equals + 1 && close > open + 1 && close < to
+        && v6_find(equals + 1, open, 0x3D) == open;
+};
+
+// Line breaks, blank lines and indentation between two records.
+struct v6_gap_s {
+    u8 whitespace[v6_skip_space($, v6_body_end) - $] [[hidden]];
 } [[hidden]];
 
-// The CR/LF run that ends a body line, collapsing blank lines, without ever
-// reading past v6_body_end (the last line of a body may have no terminator).
-struct v6_eol_s {
-    u8 crlf[while($ < v6_body_end
-        && (std::mem::read_unsigned($, 1) == 0x0D
-            || std::mem::read_unsigned($, 1) == 0x0A))] [[hidden]];
-} [[hidden]];
+// Every line struct keeps a line obdata.py would drop as `unparsed`.
 
-// Voltage line: net=voltage (obdata return_voltage).
 struct v6_voltage_line_s {
-    char net[while($ < v6_body_end
-        && std::mem::read_unsigned($, 1) != 0x3D
-        && std::mem::read_unsigned($, 1) != 0x0D
-        && std::mem::read_unsigned($, 1) != 0x0A)];
-    if ($ < v6_body_end && std::mem::read_unsigned($, 1) == 0x3D) {
+    u128 text_end = v6_text_end($) [[hidden]];
+    if (v6_is_pair($, text_end, true)) {
+        char net[v6_find($, text_end, 0x3D) - $];
         padding[1]; // '='
-        char voltage[while($ < v6_body_end
-            && std::mem::read_unsigned($, 1) != 0x0D
-            && std::mem::read_unsigned($, 1) != 0x0A)];
-    }
-    v6_eol_s eol;
-};
-
-// Resistance-diagram line: net=reading (obdata return_resistance_diagram).
-struct v6_resistance_diagram_line_s {
-    char net[while($ < v6_body_end
-        && std::mem::read_unsigned($, 1) != 0x3D
-        && std::mem::read_unsigned($, 1) != 0x0D
-        && std::mem::read_unsigned($, 1) != 0x0A)];
-    if ($ < v6_body_end && std::mem::read_unsigned($, 1) == 0x3D) {
-        padding[1]; // '='
-        char reading[while($ < v6_body_end
-            && std::mem::read_unsigned($, 1) != 0x0D
-            && std::mem::read_unsigned($, 1) != 0x0A)];
-    }
-    v6_eol_s eol;
-};
-
-// Signal line: signal=description, where description may itself contain '='
-// (obdata return_signal captures everything after the first '=').
-struct v6_signal_line_s {
-    char signal[while($ < v6_body_end
-        && std::mem::read_unsigned($, 1) != 0x3D
-        && std::mem::read_unsigned($, 1) != 0x0D
-        && std::mem::read_unsigned($, 1) != 0x0A)];
-    if ($ < v6_body_end && std::mem::read_unsigned($, 1) == 0x3D) {
-        padding[1]; // '='
-        char description[while($ < v6_body_end
-            && std::mem::read_unsigned($, 1) != 0x0D
-            && std::mem::read_unsigned($, 1) != 0x0A)];
-    }
-    v6_eol_s eol;
-};
-
-// Resistance line (obdata return_diode_readings). Two forms:
-//   Format A "=reading=net(pin)"  (leading '=' + parenthesis) -> reading, net, pin
-//   Format B "net=reading"        -> net, reading (no pin)
-struct v6_resistance_line_s {
-    u8 lead = std::mem::read_unsigned($, 1) [[hidden]];
-    if (lead == 0x3D) {
-        padding[1]; // leading '='
-        char reading[while($ < v6_body_end
-            && std::mem::read_unsigned($, 1) != 0x3D
-            && std::mem::read_unsigned($, 1) != 0x0D
-            && std::mem::read_unsigned($, 1) != 0x0A)];
-        if ($ < v6_body_end && std::mem::read_unsigned($, 1) == 0x3D)
-            padding[1]; // '='
-        char net[while($ < v6_body_end
-            && std::mem::read_unsigned($, 1) != 0x28   // '('
-            && std::mem::read_unsigned($, 1) != 0x0D
-            && std::mem::read_unsigned($, 1) != 0x0A)];
-        if ($ < v6_body_end && std::mem::read_unsigned($, 1) == 0x28) {
-            padding[1]; // '('
-            char pin[while($ < v6_body_end
-                && std::mem::read_unsigned($, 1) != 0x29   // ')'
-                && std::mem::read_unsigned($, 1) != 0x0D
-                && std::mem::read_unsigned($, 1) != 0x0A)];
-            if ($ < v6_body_end && std::mem::read_unsigned($, 1) == 0x29)
-                padding[1]; // ')'
-        }
-        // obdata's regex matches a prefix; ignore anything after ")" up to EOL.
-        u8 trailing[while($ < v6_body_end
-            && std::mem::read_unsigned($, 1) != 0x0D
-            && std::mem::read_unsigned($, 1) != 0x0A)] [[hidden]];
+        char voltage[text_end - $];
     } else {
-        char net[while($ < v6_body_end
-            && std::mem::read_unsigned($, 1) != 0x3D
-            && std::mem::read_unsigned($, 1) != 0x0D
-            && std::mem::read_unsigned($, 1) != 0x0A)];
-        if ($ < v6_body_end && std::mem::read_unsigned($, 1) == 0x3D)
-            padding[1]; // '='
-        char reading[while($ < v6_body_end
-            && std::mem::read_unsigned($, 1) != 0x0D
-            && std::mem::read_unsigned($, 1) != 0x0A)];
+        char unparsed[text_end - $];
     }
-    v6_eol_s eol;
+    v6_gap_s gap;
 };
 
-// Part-data line (obdata return_part_data): three whitespace-separated fields
-// "part_name  line_description  part_pad_size (rest of line)".
+struct v6_resistance_diagram_line_s {
+    u128 text_end = v6_text_end($) [[hidden]];
+    if (v6_is_pair($, text_end, true)) {
+        char net[v6_find($, text_end, 0x3D) - $];
+        padding[1]; // '='
+        char reading[text_end - $];
+    } else {
+        char unparsed[text_end - $];
+    }
+    v6_gap_s gap;
+};
+
+struct v6_signal_line_s {
+    u128 text_end = v6_text_end($) [[hidden]];
+    if (v6_is_pair($, text_end, false)) {
+        char signal[v6_find($, text_end, 0x3D) - $];
+        padding[1]; // '='
+        char description[text_end - $];
+    } else {
+        char unparsed[text_end - $];
+    }
+    v6_gap_s gap;
+};
+
+// Either "=reading=net(pin)" or "net=reading".
+struct v6_resistance_line_s {
+    u128 text_end = v6_text_end($) [[hidden]];
+    if (v6_is_pin_reading($, text_end)) {
+        padding[1]; // '='
+        char reading[v6_find($, text_end, 0x3D) - $];
+        padding[1]; // '='
+        char net[v6_find($, text_end, 0x28) - $];
+        padding[1]; // '('
+        char pin[v6_find($, text_end, 0x29) - $];
+        padding[1]; // ')'
+        u8 trailing[text_end - $] [[hidden]];
+    } else if (v6_is_pair($, text_end, true)) {
+        char net[v6_find($, text_end, 0x3D) - $];
+        padding[1]; // '='
+        char reading[text_end - $];
+    } else {
+        char unparsed[text_end - $];
+    }
+    v6_gap_s gap;
+};
+
+// "part_name line_description part_pad_size"; the last field runs to the end of
+// the line and may contain spaces.
 struct v6_part_data_line_s {
-    char part_name[while($ < v6_body_end
-        && std::mem::read_unsigned($, 1) != 0x20   // space
-        && std::mem::read_unsigned($, 1) != 0x09   // tab
-        && std::mem::read_unsigned($, 1) != 0x0D
-        && std::mem::read_unsigned($, 1) != 0x0A)];
-    u8 ws1[while($ < v6_body_end
-        && (std::mem::read_unsigned($, 1) == 0x20
-            || std::mem::read_unsigned($, 1) == 0x09))] [[hidden]];
-    char line_description[while($ < v6_body_end
-        && std::mem::read_unsigned($, 1) != 0x20
-        && std::mem::read_unsigned($, 1) != 0x09
-        && std::mem::read_unsigned($, 1) != 0x0D
-        && std::mem::read_unsigned($, 1) != 0x0A)];
-    u8 ws2[while($ < v6_body_end
-        && (std::mem::read_unsigned($, 1) == 0x20
-            || std::mem::read_unsigned($, 1) == 0x09))] [[hidden]];
-    char part_pad_size[while($ < v6_body_end
-        && std::mem::read_unsigned($, 1) != 0x0D
-        && std::mem::read_unsigned($, 1) != 0x0A)];
-    v6_eol_s eol;
+    u128 text_end = v6_text_end($) [[hidden]];
+    u128 name_end = v6_find_space($, text_end) [[hidden]];
+    u128 description_start = v6_skip_space(name_end, text_end) [[hidden]];
+    u128 description_end = v6_find_space(description_start, text_end) [[hidden]];
+    if (description_end < text_end) {
+        char part_name[name_end - $];
+        padding[description_start - $];
+        char line_description[description_end - $];
+        padding[v6_skip_space($, text_end) - $];
+        char part_pad_size[text_end - $];
+    } else {
+        char unparsed[text_end - $];
+    }
+    v6_gap_s gap;
 };
 
-// One "===<header><term><body>" section. kind names it in the tree; the body is
-// decoded per v6_body_shape.
+// One "===<header><line end><body>" section, named after its kind.
 struct v6_section_s {
-    char separator[3] [[hidden]]; // "==="
-    str kind = v6_section_kind($);
-    u8  shape = v6_body_shape($) [[hidden]];
-    char header[while(!std::mem::eof()
-        && std::mem::read_unsigned($, 1) != 0x0D
-        && std::mem::read_unsigned($, 1) != 0x0A)];
-    v6_line_end_s terminator;
-    u128 body_length = v6_next_sep($) - $ [[hidden]];
-    v6_body_end = $ + body_length;
-    if (body_length > 0) {
-        if (shape == 1) {
+    char separator[3] [[hidden]];
+    v6_body_end = v6_next_sep($);
+    u128 line_end = v6_find($, v6_body_end, 0x0A) [[hidden]];
+    u128 header_end = v6_find($, line_end, 0x0D) [[hidden]];
+    str kind = v6_section_kind($, header_end - $);
+    char header[header_end - $];
+    v6_gap_s header_gap;
+    if ($ < v6_body_end) {
+        if (kind == "Voltage") {
             v6_voltage_line_s lines[while($ < v6_body_end)];
-        } else if (shape == 2) {
+        } else if (kind == "Resistance" || kind == "Resistance table") {
             v6_resistance_line_s lines[while($ < v6_body_end)];
-        } else if (shape == 4) {
+        } else if (kind == "Resistance diagram") {
             v6_resistance_diagram_line_s lines[while($ < v6_body_end)];
-        } else if (shape == 5) {
+        } else if (kind == "Signal") {
             v6_signal_line_s lines[while($ < v6_body_end)];
-        } else if (shape == 6) {
+        } else if (kind == "Part data") {
             v6_part_data_line_s lines[while($ < v6_body_end)];
-        } else if (shape == 3) {
-            char path[while($ < v6_body_end
-                && std::mem::read_unsigned($, 1) != 0x0D
-                && std::mem::read_unsigned($, 1) != 0x0A)];
-            if ($ < v6_body_end)
-                u8 path_end[v6_body_end - $] [[hidden]]; // trailing newline
+        } else if (kind == "Schematic") {
+            char path[v6_trim_end($, v6_body_end) - $];
+            v6_gap_s gap;
+        } else if (kind == "PCB Attachment" || kind == "RFFE") {
+            char json[v6_trim_end($, v6_body_end) - $];
+            v6_gap_s gap;
         } else {
-            char body[body_length]; // RFFE / PCB Attachment (JSON) / unknown
+            char body[v6_body_end - $];
         }
     }
 } [[name(kind)]];
 
-// The whole metadata region: the "v6v6555v6v6" marker (plus its optional
-// terminator, absorbed as whatever bytes precede the first "===") followed by
-// the sections until end of file.
+// The marker and every section up to the end of the file. The marker is absent
+// from extracted section fragments.
 struct v6_metadata_s {
-    u128 first_section = v6_next_sep($) [[hidden]];
-    if (first_section > $) {
-        char marker[first_section - $]; // "v6v6555v6v6" + optional terminator
+    if (std::mem::size() - $ >= 11 && std::mem::read_string($, 11) == "v6v6555v6v6") {
+        char marker[11];
+    }
+    v6_body_end = v6_next_sep($);
+    v6_gap_s marker_gap;
+    if ($ < v6_body_end) {
+        char unsectioned[v6_body_end - $]; // Text with no "===" header in front of it
     }
     v6_section_s sections[while(!std::mem::eof())];
 };

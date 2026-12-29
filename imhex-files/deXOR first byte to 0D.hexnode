@@ -1,0 +1,216 @@
+{
+    "links": {
+        "10": {
+            "from": 3,
+            "id": 10,
+            "to": 6
+        },
+        "126": {
+            "from": 8,
+            "id": 126,
+            "to": 206
+        },
+        "128": {
+            "from": 207,
+            "id": 128,
+            "to": 208
+        },
+        "132": {
+            "from": 211,
+            "id": 132,
+            "to": 2
+        },
+        "133": {
+            "from": 212,
+            "id": 133,
+            "to": 10
+        },
+        "134": {
+            "from": 215,
+            "id": 134,
+            "to": 216
+        },
+        "135": {
+            "from": 210,
+            "id": 135,
+            "to": 217
+        },
+        "136": {
+            "from": 218,
+            "id": 136,
+            "to": 9
+        },
+        "146": {
+            "from": 242,
+            "id": 146,
+            "to": 214
+        },
+        "9": {
+            "from": 11,
+            "id": 9,
+            "to": 7
+        }
+    },
+    "nodes": {
+        "1": {
+            "attrs": [
+                1,
+                2,
+                3
+            ],
+            "data": null,
+            "id": 1,
+            "name": "hex.builtin.nodes.data_access.read.header",
+            "pos": {
+                "x": 254.0,
+                "y": 429.0
+            },
+            "type": "hex.builtin.nodes.data_access.read"
+        },
+        "110": {
+            "attrs": [
+                242
+            ],
+            "data": {
+                "input": "0x01"
+            },
+            "id": 110,
+            "name": "hex.builtin.nodes.constants.int.header",
+            "pos": {
+                "x": -361.0,
+                "y": 361.0
+            },
+            "type": "hex.builtin.nodes.constants.int"
+        },
+        "3": {
+            "attrs": [
+                6,
+                7,
+                8
+            ],
+            "data": null,
+            "id": 3,
+            "name": "hex.builtin.nodes.bitwise.xor.header",
+            "pos": {
+                "x": 466.0,
+                "y": 549.0
+            },
+            "type": "hex.builtin.nodes.bitwise.xor"
+        },
+        "4": {
+            "attrs": [
+                9,
+                10,
+                11
+            ],
+            "data": null,
+            "id": 4,
+            "name": "hex.builtin.nodes.buffer.repeat.header",
+            "pos": {
+                "x": 272.0,
+                "y": 560.0
+            },
+            "type": "hex.builtin.nodes.buffer.repeat"
+        },
+        "93": {
+            "attrs": [
+                205,
+                206
+            ],
+            "data": null,
+            "id": 93,
+            "name": "hex.builtin.nodes.data_access.write.header",
+            "pos": {
+                "x": 619.0,
+                "y": 571.0
+            },
+            "type": "hex.builtin.nodes.data_access.write"
+        },
+        "94": {
+            "attrs": [
+                207
+            ],
+            "data": {
+                "input": "0x0D"
+            },
+            "id": 94,
+            "name": "hex.builtin.nodes.constants.int.header",
+            "pos": {
+                "x": -355.0,
+                "y": 514.0
+            },
+            "type": "hex.builtin.nodes.constants.int"
+        },
+        "95": {
+            "attrs": [
+                208,
+                209,
+                210
+            ],
+            "data": null,
+            "id": 95,
+            "name": "hex.builtin.nodes.casting.int_to_buffer.header",
+            "pos": {
+                "x": -190.0,
+                "y": 508.0
+            },
+            "type": "hex.builtin.nodes.casting.int_to_buffer"
+        },
+        "96": {
+            "attrs": [
+                211
+            ],
+            "data": null,
+            "id": 96,
+            "name": "hex.builtin.nodes.data_access.size.header",
+            "pos": {
+                "x": 164.0,
+                "y": 185.0
+            },
+            "type": "hex.builtin.nodes.data_access.size"
+        },
+        "97": {
+            "attrs": [
+                212
+            ],
+            "data": null,
+            "id": 97,
+            "name": "hex.builtin.nodes.data_access.size.header",
+            "pos": {
+                "x": 132.0,
+                "y": 293.0
+            },
+            "type": "hex.builtin.nodes.data_access.size"
+        },
+        "98": {
+            "attrs": [
+                213,
+                214,
+                215
+            ],
+            "data": null,
+            "id": 98,
+            "name": "hex.builtin.nodes.data_access.read.header",
+            "pos": {
+                "x": -170.0,
+                "y": 356.0
+            },
+            "type": "hex.builtin.nodes.data_access.read"
+        },
+        "99": {
+            "attrs": [
+                216,
+                217,
+                218
+            ],
+            "data": null,
+            "id": 99,
+            "name": "hex.builtin.nodes.bitwise.xor.header",
+            "pos": {
+                "x": 91.0,
+                "y": 414.0
+            },
+            "type": "hex.builtin.nodes.bitwise.xor"
+        }
+    }
+}

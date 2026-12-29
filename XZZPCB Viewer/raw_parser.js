@@ -74,16 +74,16 @@ class RawPCBParser {
       bytesStr += b.toString(16).padStart(2, '0') + (i < 0x50 - 1 && i < this.dataView.byteLength - 1 ? " " : "");
     }
     console.log(bytesStr);
-    const headerAddressesSize = this.dataView.getUint32(0x20, true);
+    // Not always 0x40: an older revision of the board can sit in front of it.
+    const mainDataStart = this.dataView.getUint32(0x20, true) + 0x20;
     const imageBlockStart = this.dataView.getUint32(0x24, true);
     const netBlockStart = this.dataView.getUint32(0x28, true);
-    const mainDataBlocksSize = this.dataView.getUint32(0x40, true);
-    // console.log(`parseFileHeader: headerAddressesSize: ${headerAddressesSize}`);
+    const mainDataBlocksSize = this.dataView.getUint32(mainDataStart, true);
     // console.log(`parseFileHeader: imageBlockStart: ${imageBlockStart}`);
     // console.log(`parseFileHeader: netBlockStart: ${netBlockStart}`);
     // console.log(`parseFileHeader: mainDataBlocksSize: ${mainDataBlocksSize}`);
     this.mainDataBlocksSize = mainDataBlocksSize;
-    this.offset = 0x44;
+    this.offset = mainDataStart + 4;
   }
 
   // Helper: find a byte sequence in a DataView. NOTE: a DataView has no .length
@@ -244,11 +244,13 @@ class RawPCBParser {
     const netIndex = this.dataView.getUint32(this.offset, true);
     this.offset += 4;
     
-    const viaTextLength = this.dataView.getUint32(this.offset, true);
-    this.offset += 4;
-    
-    // Read via text
-    const viaText = this.readString(viaTextLength);
+    // Older files have 28 byte vias that end at the net index
+    let viaText = '';
+    if (blockSize > 28) {
+      const viaTextLength = this.dataView.getUint32(this.offset, true);
+      this.offset += 4;
+      viaText = this.readString(viaTextLength);
+    }
     
     return {
       VIA: {
@@ -424,10 +426,14 @@ class RawPCBParser {
 
   // Helper method to read strings
   readString(length) {
-    const decoder = new TextDecoder('utf-8');
     const stringBytes = new Uint8Array(this.dataView.buffer, this.dataView.byteOffset + this.offset, length);
     this.offset += length;
-    return decoder.decode(stringBytes);
+    // Text is GB2312 unless it is valid UTF-8, as in obdata.py
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(stringBytes);
+    } catch (error) {
+      return new TextDecoder('gb18030').decode(stringBytes);
+    }
   }
 
   // Main parsing method

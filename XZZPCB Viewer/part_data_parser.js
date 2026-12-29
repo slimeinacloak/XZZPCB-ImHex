@@ -9,6 +9,15 @@ class PartDataParser {
     this.offset = 0;
   }
 
+  // Text is GB2312 unless it is valid UTF-8, as in obdata.py
+  decodeText(bytes) {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch (error) {
+      return new TextDecoder('gb18030').decode(bytes);
+    }
+  }
+
   // Initialize parser with decrypted ArrayBuffer
   init(arrayBuffer) {
     this.dataView = new DataView(arrayBuffer);
@@ -80,7 +89,7 @@ class PartDataParser {
     // Read part group name
     if (header.part_group_name_size > 0) {
       const nameBytes = new Uint8Array(this.dataView.buffer, this.dataView.byteOffset + this.offset, header.part_group_name_size);
-      header.part_group_name = new TextDecoder('utf-8').decode(nameBytes);
+      header.part_group_name = this.decodeText(nameBytes);
       this.offset += header.part_group_name_size;
     }
 
@@ -215,7 +224,7 @@ class PartDataParser {
     let label = '';
     if (labelSize > 0) {
       const labelBytes = new Uint8Array(this.dataView.buffer, this.dataView.byteOffset + this.offset, labelSize);
-      label = new TextDecoder('utf-8').decode(labelBytes);
+      label = this.decodeText(labelBytes);
       this.offset += labelSize;
     }
 
@@ -262,7 +271,7 @@ class PartDataParser {
     let pinName = '';
     if (pinNameSize > 0) {
       const pinNameBytes = new Uint8Array(this.dataView.buffer, this.dataView.byteOffset + this.offset, pinNameSize);
-      pinName = new TextDecoder('utf-8').decode(pinNameBytes);
+      pinName = this.decodeText(pinNameBytes);
       this.offset += pinNameSize;
     }
 
@@ -272,27 +281,9 @@ class PartDataParser {
     const width = this.dataView.getUint32(this.offset, true);
     this.offset += 4;
 
-    // Parse pin sub-types
-    const subParts = [];
-    while (this.offset < blockEnd - 4) {
-      const subPart = this.parsePinSubType(blockEnd);
-      if (subPart) {
-        subParts.push(subPart);
-      } else {
-        break;
-      }
-    }
-
-    // The trailing dword only exists when the sub-types stopped short of the
-    // block end. A pin whose last sub-type is a bare net index (no diode
-    // reading field) consumes those 4 bytes itself, so read un4 conditionally
-    // and always resync to block_end - obdata.py does the same via
-    // `pos = block_end`. Advancing unconditionally overshoots by 4 and
-    // desynchronises every following sub-block.
-    let un4 = 0;
-    if (this.offset <= blockEnd - 4) {
-      un4 = this.dataView.getUint32(this.offset, true);
-    }
+    // Rest of the three pad outlines (two sizes and a shape) and 5 more bytes
+    this.offset += 24;
+    const subParts = [this.parsePinNet(blockEnd)];
     this.offset = blockEnd;
 
     return {
@@ -308,127 +299,34 @@ class PartDataParser {
       pin_name: pinName,
       height,
       width,
-      sub_parts: subParts,
-      un4
+      sub_parts: subParts
     };
   }
 
-  // Parse pin sub-types
-  parsePinSubType(blockEnd) {
-    if (this.offset >= this.dataView.byteLength) {
-      return null;
-    }
-
-    const pinType = this.dataView.getUint8(this.offset);
-    this.offset += 1;
-
-    switch (pinType) {
-      case 0x00:
-        return this.parsePinSubType00(blockEnd);
-      case 0x01:
-        return this.parsePinSubType01();
-      case 0x02:
-        return this.parsePinSubType02();
-      case 0x03:
-        return this.parsePinSubType03();
-      default:
-        console.warn(`Unknown pin sub-type: 0x${pinType.toString(16)} at offset ${this.offset}`);
-        return null;
-    }
-  }
-
-  // Parse pin sub-type 00 (pin net)
-  parsePinSubType00(blockEnd) {
-    const end = blockEnd === undefined ? this.dataView.byteLength : blockEnd;
-
+  // Parse the net index and the diode reading that may follow it
+  parsePinNet(blockEnd) {
     const netIndex = this.dataView.getUint32(this.offset, true);
     this.offset += 4;
 
-    // The diode-reading size field is optional. When the net index lands in the
-    // last 4 bytes of the pin block there is no size field at all; reading one
-    // anyway picks up the *next* sub-block's header (e.g. 09 3d 00 00 -> 15625)
-    // and the bogus length throws, which drops the whole part. obdata.py guards
-    // this with `if pos >= block_end - 4: diode_reading_size = 0`.
+    // The reading is absent, length field included, when the net index ends the
+    // block. Reading a length anyway picks up the next sub-block's header, and
+    // the bogus length throws, which drops the whole part.
     let diodeReadingSize = 0;
-    if (this.offset < end - 4) {
+    let diodeReading = '';
+    if (this.offset < blockEnd) {
       diodeReadingSize = this.dataView.getUint32(this.offset, true);
       this.offset += 4;
-    }
-
-    let diodeReading = '';
-    if (diodeReadingSize > 0) {
       const diodeReadingBytes = new Uint8Array(this.dataView.buffer, this.dataView.byteOffset + this.offset, diodeReadingSize);
-      diodeReading = new TextDecoder('utf-8').decode(diodeReadingBytes);
+      diodeReading = this.decodeText(diodeReadingBytes);
       this.offset += diodeReadingSize;
     }
 
     return {
       type: 'pin_sub_type_00',
-      pin_net_identifier: 0x00,
       net_index: netIndex,
       diode_reading_size: diodeReadingSize,
       diode_reading: diodeReading
     };
-  }
-
-  // Parse pin sub-type 01
-  parsePinSubType01() {
-    const int1 = this.dataView.getUint32(this.offset, true);
-    this.offset += 4;
-
-    const result = {
-      type: 'pin_sub_type_01',
-      pin_unknown_01_identifier: 0x01,
-      int1
-    };
-
-    if (int1 > 0) {
-      const int2 = this.dataView.getUint32(this.offset, true);
-      this.offset += 4;
-      result.int2 = int2;
-    }
-
-    return result;
-  }
-
-  // Parse pin sub-type 02
-  parsePinSubType02() {
-    const int1 = this.dataView.getUint32(this.offset, true);
-    this.offset += 4;
-
-    const result = {
-      type: 'pin_sub_type_02',
-      pin_unknown_02_identifier: 0x02,
-      int1
-    };
-
-    if (int1 > 0) {
-      const int2 = this.dataView.getUint32(this.offset, true);
-      this.offset += 4;
-      result.int2 = int2;
-    }
-
-    return result;
-  }
-
-  // Parse pin sub-type 03
-  parsePinSubType03() {
-    const int1 = this.dataView.getUint32(this.offset, true);
-    this.offset += 4;
-
-    const result = {
-      type: 'pin_sub_type_03',
-      pin_unknown_03_identifier: 0x03,
-      int1
-    };
-
-    if (int1 > 0) {
-      const int2 = this.dataView.getUint32(this.offset, true);
-      this.offset += 4;
-      result.int2 = int2;
-    }
-
-    return result;
   }
 }
 

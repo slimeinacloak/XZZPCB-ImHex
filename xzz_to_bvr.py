@@ -71,28 +71,15 @@ def parse_pin(block, pos, end):
     pos += name_size
     pin["height"] = u32(block, pos)
     pin["width"] = u32(block, pos + 4)
-    pos += 8
-    pin["net"] = 0
+    # Three pad outlines (two sizes and a shape) and 5 more bytes
+    pos += 32
+    pin["net"] = u32(block, pos)
+    pos += 4
     pin["diode"] = ""
-    while pos < end - 4:
-        kind = block[pos]
-        pos += 1
-        if kind == 0:
-            pin["net"] = u32(block, pos)
-            pos += 4
-            # The diode size field is absent when the net index ends the block.
-            if pos < end - 4:
-                size = u32(block, pos)
-                pos += 4
-                pin["diode"] = text(block[pos : pos + size])
-                pos += size
-        elif kind in (1, 2, 3):
-            value = u32(block, pos)
-            pos += 4
-            if value > 0:
-                pos += 4
-        else:
-            break
+    # The reading is absent when the net index ends the block.
+    if pos < end:
+        size = u32(block, pos)
+        pin["diode"] = text(block[pos + 4 : pos + 4 + size])
     return pin
 
 

@@ -1,7 +1,6 @@
 # Credit to @MuertoGB for cracking the main DES decryption key
 
 from Crypto.Cipher import DES
-from Crypto.Util.Padding import unpad
 import binascii
 import struct
 import sys
@@ -17,84 +16,66 @@ def hex_to_bytes(hex_string):
 
 
 def decrypt_with_des(encrypted_data):
-    key = hex_to_bytes(MASTER_KEY)
-    des = DES.new(key, DES.MODE_ECB)
-    print("Encrypted data:", " ".join(f"{b:02x}" for b in encrypted_data))
-    decrypted_data = des.decrypt(encrypted_data)
+    # Blocks are zero padded, not PKCS7 padded, so the output keeps its size.
+    des = DES.new(hex_to_bytes(MASTER_KEY), DES.MODE_ECB)
+    return des.decrypt(bytes(encrypted_data))
 
-    # Unpad the data if it's padded with PKCS7
-    try:
-        decrypted_data = unpad(decrypted_data, DES.block_size)
-    except ValueError:
-        # If unpadding fails, no padding was used
-        pass
 
-    return decrypted_data
+def read_u32(data, pos):
+    return struct.unpack_from("<I", data, pos)[0]
 
 
 def de_xor_data(data):
-    data = bytearray(data)
+    """XOR covers everything up to the end of the net block."""
     key = data[0x10]
-    search_pattern = bytes(
-        [
-            0x76,
-            0x36,
-            0x76,
-            0x36,
-            0x35,
-            0x35,
-            0x35,
-            0x76,
-            0x36,
-            0x76,
-            0x36,
-            0x3D,
-            0x3D,
-            0x3D,
-            0xD7,
-            0xE8,
-            0xD6,
-            0xB5,
-            0x0A,
-        ]
+    header = bytes(a ^ key for a in data[:0x40])
+    net_block_start = read_u32(header, 0x28) + 0x20
+    net_block_size = read_u32(
+        bytes(a ^ key for a in data[net_block_start : net_block_start + 4]), 0
     )
-    position = data.find(search_pattern)
-    if position == -1:
-        return bytearray(a ^ key for a in data)
-    else:
-        print(f"Diode reading header found at position: {position}")
-        return bytearray(a ^ key for a in data[:position]) + data[position:]
+    end = net_block_start + 4 + net_block_size
+    return bytearray(a ^ key for a in data[:end]) + data[end:]
+
+
+def main_data_starts(data):
+    """Offsets of the main data of each board in the file, current one first.
+
+    A header whose main data does not directly follow it is followed by the
+    header of an older revision of the same board.
+    """
+    starts = []
+    header = 0x20
+    while True:
+        main_data_start = read_u32(data, header)
+        starts.append(header + main_data_start)
+        if main_data_start == 0x20:
+            return starts
+        header += 0x20
+
+
+def find_part_blocks(data, main_data_start):
+    """(offset, size) of the contents of every part block."""
+    blocks = []
+    pos = main_data_start + 4
+    end = pos + read_u32(data, main_data_start)
+    while pos < end:
+        block_size = read_u32(data, pos + 1)
+        if data[pos] == 0x07:
+            blocks.append((pos + 5, block_size))
+        pos += 5 + block_size
+    return blocks
 
 
 def extract_encrypted_blocks(data):
     print("Extracting encrypted blocks...")
     data = bytearray(data)
-    encrypted_blocks = []
-    labels = []
 
     if data[0x10] != 0x00:
         print("XORing data...")
         data = de_xor_data(data)
 
-    current_pointer = 0x40
-    main_data_blocks_size = struct.unpack(
-        "<I", data[current_pointer : current_pointer + 4]
-    )[0]
-    current_pointer += 4
-
-    while current_pointer < 0x44 + main_data_blocks_size:
-        block_type = data[current_pointer : current_pointer + 1]
-        current_pointer += 1
-        block_size = struct.unpack("<I", data[current_pointer : current_pointer + 4])[0]
-        current_pointer += 4
-        if block_type == b"\x07":
-            encrypted_blocks.append(
-                data[current_pointer : current_pointer + block_size]
-            )
-            current_pointer += block_size
-        else:
-            current_pointer += block_size
-    return encrypted_blocks
+    blocks = find_part_blocks(data, main_data_starts(data)[0])
+    return [data[pos : pos + size] for pos, size in blocks]
 
 
 def decrypt_file(data):
@@ -105,29 +86,9 @@ def decrypt_file(data):
         print("XORing data...")
         data = de_xor_data(data)
 
-    current_pointer = 0x40
-    main_data_blocks_size = struct.unpack(
-        "<I", data[current_pointer : current_pointer + 4]
-    )[0]
-    current_pointer += 4
-
-    while current_pointer < 0x44 + main_data_blocks_size:
-        block_type = data[current_pointer : current_pointer + 1]
-        current_pointer += 1
-        block_size = struct.unpack("<I", data[current_pointer : current_pointer + 4])[0]
-        current_pointer += 4
-        if block_type == b"\x07":
-            decrypted_data = decrypt_with_des(
-                data[current_pointer : current_pointer + block_size]
-            )
-            data = (
-                data[:current_pointer]
-                + decrypted_data
-                + data[current_pointer + block_size :]
-            )
-            current_pointer += block_size
-        else:
-            current_pointer += block_size
+    for main_data_start in main_data_starts(data):
+        for pos, size in find_part_blocks(data, main_data_start):
+            data[pos : pos + size] = decrypt_with_des(data[pos : pos + size])
 
     return data
 

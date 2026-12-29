@@ -78,13 +78,16 @@ def extract_encrypted_blocks(data):
     data = bytearray(data)
     encrypted_blocks = []
 
-    current_pointer = 0x40
+    # Not always 0x40: an older revision of the board can sit in front of it.
+    current_pointer = struct.unpack("<I", data[0x20:0x24])[0] + 0x20
+    main_data_end = current_pointer + 4
     main_data_blocks_size = struct.unpack(
         "<I", data[current_pointer : current_pointer + 4]
     )[0]
     current_pointer += 4
+    main_data_end += main_data_blocks_size
 
-    while current_pointer < 0x44 + main_data_blocks_size:
+    while current_pointer < main_data_end:
         block_type = data[current_pointer : current_pointer + 1]
         current_pointer += 1
         block_size = struct.unpack("<I", data[current_pointer : current_pointer + 4])[0]
@@ -383,36 +386,20 @@ def extract_part_pin_nets(data, net_index_map):
                         block[pos : pos + pin_name_size]
                     )
                     pos += pin_name_size
-                    pos += 8
-                    while pos < block_end - 4:
-                        pin_sub_type_identifier = block[pos]
-                        pos += 1
-                        if pin_sub_type_identifier not in [0, 1, 2, 3]:
-                            raise ObdataError(
-                                f"Pin sub type identifier not found: "
-                                f"{pin_sub_type_identifier} (block {index}, pos {pos})"
-                            )
-                        match pin_sub_type_identifier:
-                            case 0:
-                                net_index = struct.unpack("<I", block[pos : pos + 4])[0]
-                                pos += 4
-                                if pos >= block_end - 4:
-                                    diode_reading_size = 0
-                                else:
-                                    diode_reading_size = struct.unpack(
-                                        "<I", block[pos : pos + 4]
-                                    )[0]
-                                    pos += 4
-                                    if diode_reading_size > 0:
-                                        diode_reading = translate_bytes_failover(
-                                            block[pos : pos + diode_reading_size]
-                                        )
-                                        pos += diode_reading_size
-                            case _:
-                                a = struct.unpack("<I", block[pos : pos + 4])[0]
-                                pos += 4
-                                if a > 0:
-                                    pos += 4
+                    # Three pad outlines (two sizes and a shape) and 5 more bytes
+                    pos += 32
+                    net_index = struct.unpack("<I", block[pos : pos + 4])[0]
+                    pos += 4
+                    # The reading is absent when the net index ends the block
+                    diode_reading_size = 0
+                    if pos < block_end:
+                        diode_reading_size = struct.unpack("<I", block[pos : pos + 4])[
+                            0
+                        ]
+                        pos += 4
+                        diode_reading = translate_bytes_failover(
+                            block[pos : pos + diode_reading_size]
+                        )
                     if diode_reading_size > 0:
                         part_data[pin_name] = {
                             "net_index": net_index,

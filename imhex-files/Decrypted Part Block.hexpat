@@ -1,134 +1,122 @@
 #include <std/mem.pat>
 #include <std/string.pat>
 
-u32 part_size @ 0x0;
-struct header {
-    u32 part_size; // Doesn't include padding at the end
-    padding[4];
-    u32 part_x;
-    u32 part_y;
-    padding[4];
-    u8 visibility; // 01 = Hidden, 02 = Visible
-    padding[1];
-    u32 part_group_name_size;
-    char part_group_name[part_group_name_size];
-};
+// One decrypted part block, as written by XZZPCB_Decrypt.py -e. The structs match
+// XZZPCB Decrypted.hexpat, which describes the units and layers: edit both together.
 
-// Arc maybe (0x01)
-struct sub_type_01 {
-    u8 sub_type_identifier_01;
-    u32 block_size;
-    u32 layer; // Always 17 (silkscreen) so far    
+// 0x01 - Arcs
+struct arc_s {
+    u8 type_identifier_01;
+    u32 block_size; // non-inclusive of type+size
+    u32 layer;
     u32 x1;
     u32 y1;
-    padding[block_size-12]; // Not rendered so not sure
+    s32 r;
+    s32 angle_start;
+    s32 angle_end;
+    s32 scale;
+    u32 net_index; // Only meaningful on trace layers
 };
 
-// Line Segment (0x05)
-struct sub_type_05 {
-    u8 sub_type_identifier_05;
-    u32 block_size;
-    u32 layer; // Always 17 (silkscreen) so far
-    u32 x1;
-    u32 y1;
-    u32 x2;
-    u32 y2;
-    u32 scale;
-    padding[4];
+// 0x05 - Line segments
+struct segment_s {
+    u8 type_identifier_05;
+    u32 block_size; // non-inclusive of type+size
+    u32 layer;
+    s32 x1;
+    s32 y1;
+    s32 x2;
+    s32 y2;
+    s32 scale;
+    u32 trace_net_index; // Only meaningful on trace layers
 };
 
-// Labels/Part Names (0x06)
-struct sub_type_06 {
-    u8 sub_type_identifier_06;
-    u32 block_size;
-    u32 layer; // Always 17 (silkscreen) so far
-    u32 x;
-    u32 y;
-    u32 font_size;
-    u32 font_scale;
-    padding[4];
-    u8 visibility; // 01 = Hidden, 02 = Visible
-    padding[1];
-    u32 label_size;
-    char label[label_size];
+// 0x06 - Text
+struct text_s {
+    u8 type_identifier_06;
+    u32 block_size; // non-inclusive of type+size
+    u32 layer;
+    s32 x;
+    s32 y;
+    u32 height;
+    u32 stroke_width;
+    u32 rotation;
+    u8 font; // Probably: mostly 1, 2 or 3 and the same for a whole board
+    bool mirrored; // Set on text on the bottom side
+    u32 text_length;
+    char text[text_length];
 };
 
-// Pins (0x09)
-struct pin_sub_type_00 {
-    u8 pin_net_identifier;
+// 0x09 - Test pads / drill holes, and the pins inside parts
+enum pad_shape_e : u8 {
+    None = 0,
+    Circular = 1,
+    Rectangular = 2,
+    Octagonal = 3
+};
+
+struct pad_outline_s {
+    u32 size_x;
+    u32 size_y;
+    pad_shape_e shape;
+};
+
+struct pad_s {
+    u8 type_identifier_09;
+    u32 block_size; // non-inclusive of type+size
+    u32 layer; // 34 for through-hole
+    s32 x;
+    s32 y;
+    u32 hole_size_x; // 0 if there is no hole
+    u32 rotation;
+    u32 name_length;
+    char name[name_length];
+    pad_outline_s top;
+    pad_outline_s inner;
+    pad_outline_s bottom;
+    u32 hole_size_y; // Mostly left at 0, which means a round hole
+    padding[1]; // Always 0
     u32 net_index;
-    u32 diode_reading_size;
-    char diode_reading[diode_reading_size];
-};
-
-struct pin_sub_type_01 {
-    u8 pin_unknown_01_identifier;
-    u32 int1;
-    if (int1 > 0) {
-        u32 int2;
+    // The reading is absent, length field included, when the net index ends the
+    // block. Reading a length anyway picks up the next block's header.
+    if (block_size > 60 + name_length) {
+        u32 reading_length;
+        char reading[reading_length];
+        padding[block_size - 60 - 4 - reading_length - name_length]; // Always 0
     }
 };
 
-struct pin_sub_type_02 {
-    u8 pin_unknown_02_identifier;
-    u32 int1;
-    if (int1 > 0) {
-        u32 int2;
-    }
-};
+u128 part_end; // Scratch: end offset of the part contents being parsed
 
-struct pin_sub_type_03 {
-    u8 pin_unknown_03_identifier;
-    u32 int1;
-    if (int1 > 0) {
-        u32 int2;
-    }
-};
-
-struct pin_sub_types {
-    if ($[$] == 0x00) {
-        pin_sub_type_00 pin_sub_00;
-    } else if ($[$] == 0x01) {
-        pin_sub_type_01 pin_sub_01;
-    } else if ($[$] == 0x02) {
-        pin_sub_type_02 pin_sub_02;
-    } else if ($[$] == 0x03) {
-        pin_sub_type_03 pin_sub_03;
-    }
-};
-
-u32 block_end;
-struct sub_type_09 {
-    u8 sub_type_identifier_09;
-    u32 block_size;
-    block_end = $ + block_size;
-    u32 un1; // Seen: 0,1
-    u32 x;
-    u32 y;
-    u32 un2; // Seen: 0
-    u32 un3; // Seen: 0,2700000
-    u32 pin_name_size;
-    char pin_name[pin_name_size];
-    u32 height; // Don't know if radius or diameter (if circle) / from center or overall (if rectangle)
-    u32 width; // ^^
-    std::print(std::string::to_string(sizeof(this)));
-    pin_sub_types sub_parts[while($ < block_end-4)];
-    u32 un4; // Seen: 0
-};
-
-struct sub_blocks {
+// Labels come first: the part's name, then its comment (usually its value).
+struct part_sub_block_s {
     if ($[$] == 0x01) {
-        sub_type_01 arc_maybe;
+        arc_s ARC;
     } else if ($[$] == 0x05) {
-        sub_type_05 line_segment;
+        segment_s SEGMENT;
     } else if ($[$] == 0x06) {
-        sub_type_06 labels;
+        text_s LABEL;
     } else if ($[$] == 0x09) {
-        sub_type_09 pins;
+        pad_s PIN;
     } else {
-        break;
+        std::warning(std::format("Unknown part sub-block 0x{:02X} at 0x{:X}", $[$], $));
+        u8 unparsed[part_end - $];
     }
+} [[inline]];
+
+struct part_s {
+    u32 part_size; // non-inclusive of itself and the DES padding
+    part_end = $ + part_size;
+    u32 layer; // 1 = top, 16 = bottom
+    s32 x;
+    s32 y;
+    u32 rotation;
+    bool show_name; // Probably, from Protel's field order
+    bool show_comment; // Probably, from Protel's field order
+    u32 footprint_length;
+    char footprint[footprint_length];
+    part_sub_block_s sub_blocks[while($ < part_end)];
+    padding[std::mem::size() - $];
 };
 
-header header @ 0x0;
-sub_blocks sub_blocks[while($ <= part_size)] @ $;
+part_s part @ 0x00;
