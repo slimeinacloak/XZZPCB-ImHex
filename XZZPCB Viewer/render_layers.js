@@ -29,7 +29,7 @@
   const layerOn = new Map();
   let frontLayer = null;
   const options = {
-    body: true, pads: true, components: true, vias: true, partOutlines: true, farSide: false, width: 1,
+    body: true, pads: true, components: true, seeThrough: true, vias: true, partOutlines: true, farSide: false, width: 1,
     partNames: true, padLabels: true, readings: true, viaLayers: true, boardText: true, partText: false,
     readable: true, measured: false, connections: true,
   };
@@ -265,7 +265,7 @@
       body: options.body ? BODY : null,
       measured: options.measured,
       scale: view.k * dpr,
-      clear: BoardLabels.CLEAR_PX * dpr,
+      clear: options.seeThrough ? BoardLabels.CLEAR_PX * dpr : 1e9,
       view: new Float32Array([a * sx, b * sy, 0, c * sx, d * sy, 0, (2 * view.tx) / w - 1, 1 - (2 * view.ty) / h, 1]),
       passes: passes(dpr),
     });
@@ -582,7 +582,7 @@
     }
     out.push(el("h2", {}, "Board"));
     if (scene.body.length) out.push(toggle("Board body", "body", BODY));
-    out.push(toggle("Pads", "pads", BoardScene.PAD.signal), toggle("Components", "components", "#ab8b72"), toggle("Part outlines", "partOutlines", BoardScene.PART_OUTLINE[17]));
+    out.push(toggle("Pads", "pads", BoardScene.PAD.signal), toggle("Components", "components", "#ab8b72"), toggle("See through chips up close", "seeThrough"), toggle("Part outlines", "partOutlines", BoardScene.PART_OUTLINE[17]));
     if (scene.vias.length) out.push(toggle("Vias", "vias", "#9aa4ae", true));
     for (const l of all.filter((n) => !isCopper(n))) out.push(check(l === 17 && mode === "drawn" && !all.includes(18) ? "Silkscreen" : BoardScene.layerName(l), isOn(l), (v) => layerOn.set(l, v), BoardScene.layerColor(l)));
     if (mode !== "drawn") out.push(toggle("Show the other side faintly", "farSide"));

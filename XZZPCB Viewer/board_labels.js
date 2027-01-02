@@ -59,7 +59,7 @@ const BoardLabels = (() => {
         const marked = selection.nets.has(pad.net) || selection.parts.has(pad.part);
         const body = pad.part?.body && shows(pad.part.bottomSide ? "C:bottom" : "C:top") ? pad.part.body : null;
         // Nothing to label while the chip above still hides the pad.
-        if (body?.pad > 0 && !marked && body.pad * k < CLEAR_PX * 0.8 && BoardScene.distance(body, o.x, o.y) < 0) continue;
+        if (body?.pad > 0 && !marked && (!options.seeThrough || body.pad * k < CLEAR_PX * 0.8) && BoardScene.distance(body, o.x, o.y) < 0) continue;
         ctx.globalAlpha = dimmed && !marked ? 0.3 : 1;
         const measured = options.measured && (pad.info.reading || net.voltage || net.note || net.alias);
         const light = !marked && !measured && (net.open || net.ground);

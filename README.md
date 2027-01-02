@@ -7,7 +7,7 @@ https://slimeinacloak.github.io/XZZPCB-ImHex/
 Opens `.pcb` files, and JSON exported from ImHex with the XZZPCB pattern. Files stay on your device.
 
 - Draws every copper layer, pads with their real shape and holes, vias with the layers they join, silkscreen, solder mask, text, board outline and openings.
-- Draws components on their pads: capacitors, resistors, inductors, diodes and chips. Files hold no component bodies, so their look is worked out from the pads, names and nets. Chips turn see-through up close so their pins stay readable.
+- Draws components on their pads: capacitors, resistors, inductors, diodes and chips. Files hold no component bodies, so their look is worked out from the pads, names and nets. Chips turn see-through up close so their pins stay readable, which can be switched off.
 - Shows the board as the file draws it, or folded into one two-sided board seen from the top or the bottom.
 - Selecting a pad, part or net highlights the whole net through all layers, with its diode reading, voltage and notes where the file has them.
 - Searches parts, values and nets.
