@@ -27,6 +27,7 @@ const GlRenderer = (() => {
   uniform vec4 u_measuredColor;
   uniform usampler2D u_state; // one texel per net, then one per part
   uniform int u_partOffset;
+  uniform float u_fade;      // 0 keeps bodies solid, 1 lets them give way
   uniform float u_clear;     // pads below bodies of this half size in pixels can be read
   out vec2 v_pos;
   flat out vec2 v_half;
@@ -70,7 +71,7 @@ const GlRenderer = (() => {
     }
     // A body gives way once the pads below it are large enough to read,
     // and its round pin 1 mark goes with it.
-    if (shape == 3u && a_round.z > 0.0) v_alpha *= mix(1.0, a_round.x < thin * 0.9 ? 0.16 : 0.0, smoothstep(u_clear * 0.5, u_clear, a_round.z * u_scale));
+    if (shape == 3u && a_round.z > 0.0) v_alpha *= mix(1.0, a_round.x < thin * 0.9 ? 0.16 : 0.0, u_fade * smoothstep(u_clear * 0.6, u_clear, a_round.z * u_scale));
     float shadow = shape == 3u ? min(thin * 0.3, 6.0) : 0.0;
     vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
     v_pos = corner * (h + shadow + 1.0 / u_scale);
@@ -294,7 +295,7 @@ const GlRenderer = (() => {
 
     /* `frame` holds: view (column-major mat3), scale (device pixels per mil),
      * background, body (color or null), measured, clear (half size in device pixels at
-     * which pads show through the component above them), passes: a list of
+     * which pads show through the component above them), fade (how far they do), passes: a list of
      * { group, opacity, sheet, minHalf, minAlpha, width, marked, mark }. Passes in
      * a row with the same sheet become see-through as one. */
     draw(frame) {
@@ -320,6 +321,7 @@ const GlRenderer = (() => {
       gl.uniform1i(u.u_measured, frame.measured ? 1 : 0);
       gl.uniform4fv(u.u_measuredColor, rgba("#39ff88"));
       gl.uniform1f(u.u_clear, frame.clear);
+      gl.uniform1f(u.u_fade, frame.fade);
       gl.uniform4fv(u.u_hole, rgba(frame.background));
       const { passes } = frame;
       passes.forEach((pass, i) => {

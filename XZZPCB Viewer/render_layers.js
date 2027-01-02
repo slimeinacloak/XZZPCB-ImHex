@@ -247,6 +247,14 @@
     });
   }
 
+  // Large pads are readable even with the whole board in view, where chips must
+  // stay solid. So they only give way once the view is zoomed in from there.
+  function chipFade() {
+    if (!options.seeThrough) return 0;
+    const t = Math.min(Math.max((view.k / view.kFit - 2.5) / 1.5, 0), 1);
+    return t * t * (3 - 2 * t);
+  }
+
   function render() {
     if (!scene || !renderer) return;
     const dpr = window.devicePixelRatio || 1;
@@ -265,14 +273,15 @@
       body: options.body ? BODY : null,
       measured: options.measured,
       scale: view.k * dpr,
-      clear: options.seeThrough ? BoardLabels.CLEAR_PX * dpr : 1e9,
+      clear: BoardLabels.CLEAR_PX * dpr,
+      fade: chipFade(),
       view: new Float32Array([a * sx, b * sy, 0, c * sx, d * sy, 0, (2 * view.tx) / w - 1, 1 - (2 * view.ty) / h, 1]),
       passes: passes(dpr),
     });
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    const looks = { k: view.k, toCss, turn };
+    const looks = { fade: chipFade(), k: view.k, toCss, turn };
     if (options.connections) BoardLabels.drawConnections(ctx, looks, selection.lines);
     BoardLabels.draw(ctx, { scene, view: looks, size: [w, h], options, shows, selection, dimmed: selection.nets.size + selection.parts.size > 0 });
     if (selection.object) BoardLabels.drawFrame(ctx, looks, selection.object, "#ffffff");
