@@ -147,10 +147,14 @@ const XzzParser = (() => {
     namePart(part);
   }
 
+  // Protel's stand-in for a value that was never filled in
+  const NO_VALUE = /^(comment|none)$/i;
+
   // The name comes first, then the value.
   function namePart(part) {
     part.name = part.texts[0]?.text || "";
-    part.value = part.texts[1]?.text || "";
+    const value = part.texts[1]?.text || "";
+    part.value = NO_VALUE.test(value.trim()) ? "" : value;
   }
 
   function readStream(r, board, part) {
