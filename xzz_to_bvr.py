@@ -12,11 +12,20 @@ import obdata
 # XZZ stores coordinates in 1/10000 mil, BVR in mils.
 UNIT = 10000
 OUTLINE_LAYER = 28
+# Openings inside the board, such as the one for the cameras.
+CUTOUT_LAYER = 30
 # Pin layer values: 1 is the top copper layer, 16 the bottom, 34 a through-hole.
 BOTTOM_LAYER = 16
 THROUGH_LAYER = 34
 V6_MARKER = obdata.main_header
 ARC_STEP_DEG = 10
+# Line ends this close are one corner. Some cutouts have lines hardly longer.
+CORNER_TOLERANCE = UNIT / 2
+# Wider gaps leave a cutout open.
+MAX_GAP = 15 * UNIT
+MIN_CUTOUT = 10 * UNIT
+# Area for each stray pin in a cutout. Real board area holds far more pins.
+AREA_PER_STRAY_PIN = 20_000 * UNIT**2
 
 
 def u32(buf, pos):
@@ -130,7 +139,7 @@ def arc_segments(cx, cy, r, start, end):
 def parse_board(data):
     data = de_xor(data)
     nets = parse_nets(data)
-    board = {"nets": nets, "parts": [], "outline": [], "outline_points": [], "test_pads": []}
+    board = {"nets": nets, "parts": [], "outline": [], "outline_points": [], "cutouts": [], "test_pads": []}
 
     start = u32(data, 0x20) + 0x20
     pos = start + 4
@@ -150,6 +159,10 @@ def parse_board(data):
         elif kind == 5 and u32(block, 0) == OUTLINE_LAYER:
             board["outline"].append(struct.unpack_from("<4i", block, 4))
             board["outline_points"] += [board["outline"][-1][:2], board["outline"][-1][2:]]
+        elif kind == 1 and u32(block, 0) == CUTOUT_LAYER:
+            board["cutouts"].append(arc_segments(*struct.unpack_from("<5i", block, 4)))
+        elif kind == 5 and u32(block, 0) == CUTOUT_LAYER:
+            board["cutouts"].append([struct.unpack_from("<4i", block, 4)])
         elif kind == 7:
             board["parts"].append(parse_part(obdata.decrypt_with_des(bytes(block))))
         elif kind == 9:
@@ -237,7 +250,7 @@ def find_mirror(board):
 
 def assign_sides(board):
     """Sets part["side"], folding a mirrored bottom copy back under the top
-    side so both sides share one outline."""
+    side so both sides share one outline. Returns the cutout edges of each side."""
     for part in board["parts"]:
         part["side"] = "T"
     mirror = find_mirror(board)
@@ -255,7 +268,7 @@ def assign_sides(board):
             if any(t[i] >= b[i + 2] or b[i] >= t[i + 2] for i in (0, 1)):
                 for part in board["parts"]:
                     part["side"] = "T"
-        return
+        return [board["cutouts"]]
 
     axis, in_bottom, to_top = mirror
     board["outline"] = [
@@ -275,6 +288,112 @@ def assign_sides(board):
         for pin in part["pins"]:
             pin["x"], pin["y"] = to_top((pin["x"], pin["y"]))
             pin["mirror"] = axis
+    top, bottom = [], []
+    for edge in board["cutouts"]:
+        if in_bottom((edge[0][axis] + edge[-1][axis + 2]) / 2):
+            bottom.append([to_top(seg[:2]) + to_top(seg[2:]) for seg in edge])
+        else:
+            top.append(edge)
+    return [top, bottom]
+
+
+def closed_shapes(edges):
+    """Groups edges that touch into shapes, without the edges that lead nowhere.
+    An edge is a list of segments in drawing order."""
+    corners, grid, unique = [], {}, {}
+
+    def corner(point):
+        x, y = (int(v // CORNER_TOLERANCE) for v in point)
+        near = [
+            index
+            for dx in (-1, 0, 1)
+            for dy in (-1, 0, 1)
+            for index in grid.get((x + dx, y + dy), [])
+        ]
+        nearest = min(near, key=lambda index: math.dist(corners[index], point), default=None)
+        if nearest is not None and math.dist(corners[nearest], point) <= CORNER_TOLERANCE:
+            return nearest
+        corners.append(point)
+        grid.setdefault((x, y), []).append(len(corners) - 1)
+        return len(corners) - 1
+
+    for edge in edges:
+        ends = corner(edge[0][:2]), corner(edge[-1][2:])
+        if ends[0] == ends[1] and len(edge) == 1:
+            continue
+        # Lines drawn twice would look like a closed shape.
+        middle = edge[len(edge) // 2][:2] if len(edge) > 1 else None
+        unique.setdefault((min(ends), max(ends), middle and corner(middle)), (ends, edge))
+    edges = list(unique.values())
+
+    uses = Counter(index for ends, _ in edges for index in ends)
+    loose = [index for index in uses if uses[index] == 1]
+    gaps = sorted(
+        (math.dist(corners[a], corners[b]), a, b) for n, a in enumerate(loose) for b in loose[n + 1 :]
+    )
+    joined = {(min(ends), max(ends)) for ends, _ in edges}
+    for gap, a, b in gaps:
+        if gap > MAX_GAP:
+            break
+        # Two ends of one short edge are not a gap.
+        if (min(a, b), max(a, b)) in joined:
+            continue
+        if uses[a] == uses[b] == 1:
+            edges.append(((a, b), [(*corners[a], *corners[b])]))
+            uses.update((a, b))
+    while any(uses[index] == 1 for ends, _ in edges for index in ends):
+        for ends, _ in [edge for edge in edges if 1 in (uses[edge[0][0]], uses[edge[0][1]])]:
+            uses.subtract(ends)
+        edges = [edge for edge in edges if all(uses[index] > 0 for index in edge[0])]
+
+    shapes = []
+    for ends, edge in edges:
+        touching = [shape for shape in shapes if shape[0] & set(ends)]
+        shapes = [shape for shape in shapes if not shape[0] & set(ends)]
+        nodes = set(ends).union(*(shape[0] for shape in touching))
+        shapes.append((nodes, sum((shape[1] for shape in touching), []) + list(edge)))
+    return [segments for _, segments in shapes]
+
+
+def encloses(segments, x, y):
+    """Corners that do not quite meet let the test fail at their exact height,
+    so the heights next to it vote too."""
+    votes = 0
+    for shift in (0, 1.3 * UNIT, -1.7 * UNIT):
+        at = y + shift
+        votes += sum(
+            (y1 > at) != (y2 > at) and x < (x2 - x1) * (at - y1) / (y2 - y1) + x1
+            for x1, y1, x2, y2 in segments
+        ) % 2
+    return votes >= 2
+
+
+def add_cutouts(board, sides):
+    """Adds the closed cutouts to the outline. A few files mark real board area on
+    that layer, so a shape full of pins is left out."""
+    if not board["outline"]:
+        return
+    around = bbox([seg[i : i + 2] for seg in board["outline"] for i in (0, 2)])
+    pins = [(pin["x"], pin["y"]) for part in board["parts"] for pin in part["pins"]]
+    pins += [(pad["x"], pad["y"]) for pad in board["test_pads"]]
+    taken = []
+    for edges in sides:
+        for shape in closed_shapes(edges):
+            x1, y1, x2, y2 = bbox([seg[i : i + 2] for seg in shape for i in (0, 2)])
+            if min(x2 - x1, y2 - y1) < MIN_CUTOUT:
+                continue
+            if x1 < around[0] or y1 < around[1] or x2 > around[2] or y2 > around[3]:
+                continue
+            # The other side of the board draws the same cutout again.
+            if any(encloses(other, *seg[:2]) for other in taken for seg in shape) or any(
+                encloses(shape, *other[0][:2]) for other in taken
+            ):
+                continue
+            inside = sum(x1 < x < x2 and y1 < y < y2 and encloses(shape, x, y) for x, y in pins)
+            if inside <= (x2 - x1) * (y2 - y1) / AREA_PER_STRAY_PIN:
+                taken.append(shape)
+    for shape in taken:
+        board["outline"] += shape
 
 
 def chain_outline(lines):
@@ -456,7 +575,7 @@ def convert(input_path, output_path):
     if not board["parts"] and not board["outline"]:
         raise ValueError(f"no parts or outline found in {input_path}")
     readings = load_readings(os.path.basename(input_path), data, board)
-    assign_sides(board)
+    add_cutouts(board, assign_sides(board))
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(board_to_bvr(board, readings))
     pins = sum(len(part["pins"]) for part in board["parts"])
