@@ -44,10 +44,12 @@
         17      Top silkscreen
         18      Bottom silkscreen
         28      Board edges
+        30      Openings inside the board, such as the one for the cameras. In a
+                few files these shapes mark other areas and have parts inside
         34      All layers (through-hole pads)
     The rest are rare. By Protel's numbering, not confirmed by the files, they
-    are 19/20 paste, 21/22 solder mask, 23..26 planes, 27 drill guide, 29..32
-    mechanical and 33 drill drawing, top before bottom.
+    are 19/20 paste, 21/22 solder mask, 23..26 planes, 27 drill guide, 29, 31
+    and 32 mechanical and 33 drill drawing, top before bottom.
 
     Files that are not de-xored carry a non-zero byte at 0x10
 */
@@ -94,8 +96,8 @@ struct arc_s {
     u8 type_identifier_01;
     u32 block_size; // non-inclusive of type+size
     u32 layer;
-    u32 x1;
-    u32 y1;
+    s32 centre_x;
+    s32 centre_y;
     s32 r;
     s32 angle_start;
     s32 angle_end;
@@ -109,8 +111,8 @@ struct via_s {
     u32 block_size_type_02; // non-inclusive of type+size
     s32 x;
     s32 y;
-    s32 outer_radius;
-    s32 inner_radius;
+    s32 outer_diameter;
+    s32 inner_diameter; // The hole
     u32 layer_a_index;
     u32 layer_b_index;
     u32 net_index;
@@ -209,8 +211,15 @@ struct pad_s {
     // block. Reading a length anyway picks up the next block's header.
     if (block_size > 60 + name_length) {
         u32 reading_length;
-        char reading[reading_length];
-        padding[block_size - 60 - 4 - reading_length - name_length]; // Always 0
+        u32 reading_space = block_size - 60 - 4 - name_length [[hidden]];
+        // One known file has a garbage length here
+        if (reading_length <= reading_space) {
+            char reading[reading_length];
+            padding[reading_space - reading_length]; // Always 0
+        } else {
+            std::warning(std::format("Reading length {} does not fit its pad at 0x{:X}", reading_length, $ - 4));
+            u8 unparsed[reading_space];
+        }
     }
 };
 
@@ -420,7 +429,7 @@ fn v6_is_pair(u128 start, u128 to, bool single) {
     return !single || v6_find(equals + 1, to, 0x3D) == to;
 };
 
-// True for "=reading=net(pin)"; the reading may be empty.
+// True for "=reading=part(pin)"; the reading may be empty.
 fn v6_is_pin_reading(u128 start, u128 to) {
     if (std::mem::read_unsigned(start, 1) != 0x3D)
         return false;
@@ -474,14 +483,14 @@ struct v6_signal_line_s {
     v6_gap_s gap;
 };
 
-// Either "=reading=net(pin)" or "net=reading".
+// Either "=reading=part(pin)" or "net=reading".
 struct v6_resistance_line_s {
     u128 text_end = v6_text_end($) [[hidden]];
     if (v6_is_pin_reading($, text_end)) {
         padding[1]; // '='
         char reading[v6_find($, text_end, 0x3D) - $];
         padding[1]; // '='
-        char net[v6_find($, text_end, 0x28) - $];
+        char part[v6_find($, text_end, 0x28) - $];
         padding[1]; // '('
         char pin[v6_find($, text_end, 0x29) - $];
         padding[1]; // ')'

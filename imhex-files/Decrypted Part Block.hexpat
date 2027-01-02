@@ -9,8 +9,8 @@ struct arc_s {
     u8 type_identifier_01;
     u32 block_size; // non-inclusive of type+size
     u32 layer;
-    u32 x1;
-    u32 y1;
+    s32 centre_x;
+    s32 centre_y;
     s32 r;
     s32 angle_start;
     s32 angle_end;
@@ -81,8 +81,15 @@ struct pad_s {
     // block. Reading a length anyway picks up the next block's header.
     if (block_size > 60 + name_length) {
         u32 reading_length;
-        char reading[reading_length];
-        padding[block_size - 60 - 4 - reading_length - name_length]; // Always 0
+        u32 reading_space = block_size - 60 - 4 - name_length [[hidden]];
+        // One known file has a garbage length here
+        if (reading_length <= reading_space) {
+            char reading[reading_length];
+            padding[reading_space - reading_length]; // Always 0
+        } else {
+            std::warning(std::format("Reading length {} does not fit its pad at 0x{:X}", reading_length, $ - 4));
+            u8 unparsed[reading_space];
+        }
     }
 };
 

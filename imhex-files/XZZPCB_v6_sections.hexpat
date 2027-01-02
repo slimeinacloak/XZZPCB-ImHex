@@ -100,7 +100,7 @@ fn v6_is_pair(u128 start, u128 to, bool single) {
     return !single || v6_find(equals + 1, to, 0x3D) == to;
 };
 
-// True for "=reading=net(pin)"; the reading may be empty.
+// True for "=reading=part(pin)"; the reading may be empty.
 fn v6_is_pin_reading(u128 start, u128 to) {
     if (std::mem::read_unsigned(start, 1) != 0x3D)
         return false;
@@ -154,14 +154,14 @@ struct v6_signal_line_s {
     v6_gap_s gap;
 };
 
-// Either "=reading=net(pin)" or "net=reading".
+// Either "=reading=part(pin)" or "net=reading".
 struct v6_resistance_line_s {
     u128 text_end = v6_text_end($) [[hidden]];
     if (v6_is_pin_reading($, text_end)) {
         padding[1]; // '='
         char reading[v6_find($, text_end, 0x3D) - $];
         padding[1]; // '='
-        char net[v6_find($, text_end, 0x28) - $];
+        char part[v6_find($, text_end, 0x28) - $];
         padding[1]; // '('
         char pin[v6_find($, text_end, 0x29) - $];
         padding[1]; // ')'
