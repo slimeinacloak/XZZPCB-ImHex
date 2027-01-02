@@ -4,7 +4,15 @@
 
 https://slimeinacloak.github.io/XZZPCB-ImHex/
 
-Supports net view, trace layers if the board has them, diode readings
+Opens `.pcb` files, and JSON exported from ImHex with the XZZPCB pattern. Files stay on your device.
+
+- Draws every copper layer, pads with their real shape and holes, vias with the layers they join, silkscreen, solder mask, text, board outline and openings.
+- Shows the board as the file draws it, or folded into one two-sided board seen from the top or the bottom.
+- Selecting a pad, part or net highlights the whole net through all layers, with its diode reading, voltage and notes where the file has them.
+- Searches parts, values and nets.
+- Opens the older board revision that some files also hold.
+
+The background pictures a file names are not stored in it, so they are not shown.
 
 My repair server for the latest XZZ files and more :) https://discord.gg/TWU4vJwyht
 

@@ -2,26 +2,62 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <title>PCB Layer Renderer</title>
-
-    <!-- External stylesheet -->
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>XZZPCB Viewer</title>
     <link rel="stylesheet" href="render_layers.css" />
   </head>
   <body>
-    <div id="controls">Loading…</div>
-    <div id="info" hidden></div>
-    <div id="browser" hidden></div>
-    <canvas id="pcb"></canvas>
+    <header id="bar">
+      <label class="button primary" title="Open a board file (or drop one on the page)">
+        Open…
+        <input id="file" type="file" accept=".pcb,.json,application/json" />
+      </label>
+      <span id="title"></span>
+      <div id="sides" class="segmented" role="group" aria-label="Board side" hidden>
+        <button data-mode="drawn" title="Both sides next to each other, as the file draws them">Both sides</button>
+        <button data-mode="top" title="Top side (Space turns the board over)">Top</button>
+        <button data-mode="bottom" title="Bottom side (Space turns the board over)">Bottom</button>
+      </div>
+      <span class="spacer"></span>
+      <div id="tools" hidden>
+        <button data-act="rotate" title="Rotate by 90° (R)">Rotate</button>
+        <button data-act="mirror" title="Mirror the view (M)">Mirror</button>
+        <button data-act="fit" title="Show the whole board (F)">Fit</button>
+        <button data-act="image" title="Save the current view as a picture">Save image</button>
+        <button data-act="layers" title="Show or hide the layer panel" class="active">Layers</button>
+        <button data-act="browser" title="Show or hide the parts and nets" class="active">Parts</button>
+      </div>
+    </header>
 
-    <!-- Include CryptoJS for DES decryption -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+    <aside id="layers" hidden></aside>
 
-    <!-- Include the parsers (obdata_parser must load before raw_parser uses it) -->
-    <script src="part_data_parser.js"></script>
-    <script src="obdata_parser.js"></script>
-    <script src="raw_parser.js"></script>
+    <main id="stage">
+      <canvas id="pcb"></canvas>
+      <canvas id="labels"></canvas>
+      <div id="tip" hidden></div>
+      <div id="status" hidden></div>
+      <div id="welcome">
+        <p class="big">Open a board</p>
+        <p>Choose a <b>.pcb</b> file, or drop one here.</p>
+        <p class="quiet">A JSON file exported from ImHex with the XZZPCB pattern works too. Files stay on your device.</p>
+      </div>
+    </main>
 
-    <!-- Custom renderer logic -->
+    <aside id="browser" hidden>
+      <input id="search" type="search" placeholder="Search parts, values and nets" aria-label="Search parts, values and nets" />
+      <div id="tabs" class="segmented"></div>
+      <div id="list"></div>
+      <section id="details" hidden></section>
+    </aside>
+
+    <script src="des.js"></script>
+    <script src="xzz_parser.js"></script>
+    <script src="xzz_metadata.js"></script>
+    <script src="json_import.js"></script>
+    <script src="board_fold.js"></script>
+    <script src="board_scene.js"></script>
+    <script src="gl_renderer.js"></script>
+    <script src="board_labels.js"></script>
     <script src="render_layers.js"></script>
   </body>
 </html>
