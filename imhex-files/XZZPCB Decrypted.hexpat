@@ -1,4 +1,5 @@
 #pragma pattern_limit 6000000
+#pragma array_limit 1000000
 
 #include <std/mem.pat>
 #include <std/string.pat>
