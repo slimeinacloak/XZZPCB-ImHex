@@ -136,12 +136,60 @@ const BoardComponents = (() => {
     return out;
   }
 
+  /* A body between two rows of bent legs, such as SOT-23 or SO-8. Returns null
+   * for other layouts and for packages without legs, whose rows lie close. */
+  function legged(part) {
+    const count = part.pads.length;
+    if (count < 3 || count === 4 || count > 20 || /^(J|CN|CON|X|Y|RN|RP|L|T)[A-Z]*\d/i.test(part.name)) return null;
+    const shapes = part.pads.map((p) => p.shape);
+    const angle = frameOf(shapes);
+    for (const turn of [0, Math.PI / 2]) {
+      const cos = Math.cos(angle + turn);
+      const sin = Math.sin(angle + turn);
+      const pins = shapes.map((o) => ({ u: o.x * cos + o.y * sin, v: o.y * cos - o.x * sin, long: reach(o, cos, sin), wide: reach(o, -sin, cos) }));
+      const us = pins.map((p) => p.u);
+      const [lo, hi] = [Math.min(...us), Math.max(...us)];
+      const long = Math.max(...pins.map((p) => p.long));
+      const wides = pins.map((p) => p.wide);
+      if (pins.some((p) => Math.min(p.u - lo, hi - p.u) > 3)) continue;
+      if (hi - lo - 2 * long < Math.max(long, 20) || Math.max(...wides) > Math.min(...wides) * 1.7) continue;
+      const middle = (lo + hi) / 2;
+      const rows = [pins.filter((p) => p.u < middle), pins.filter((p) => p.u > middle)];
+      if (Math.abs(rows[0].length - rows[1].length) > 1) continue;
+      const vs = pins.map((p) => p.v).sort((p, q) => p - q);
+      const steps = rows.flatMap((r) => r.map((p) => p.v).sort((p, q) => p - q).map((v, i, l) => (i ? v - l[i - 1] : Infinity)));
+      // Three legs: the single one sits opposite the gap between the other two.
+      const pitch = Math.min(...steps) / (count === 3 ? 2 : 1);
+      if (!(pitch > 4 && pitch < 110)) continue;
+      const half = ((hi - lo) / 2) * (count > 6 ? 0.75 : 0.62);
+      const place = (u, v) => ({ x: u * cos - v * sin, y: u * sin + v * cos, cos, sin });
+      const out = pins.map((p) => {
+        const way = Math.sign(p.u - middle);
+        const from = middle + way * half;
+        const to = p.u + way * p.long * 0.3;
+        return { ...place((from + to) / 2, p.v), hx: Math.abs(to - from) / 2, hy: Math.min(pitch * 0.2, p.wide * 0.9), radius: 0, color: METAL, metal: METAL, cap: 0, pad: 0 };
+      });
+      const hy = (vs[vs.length - 1] - vs[0] + pitch) / 2;
+      const v = (vs[0] + vs[vs.length - 1]) / 2;
+      out.push({ ...place(middle, v), hx: half, hy, radius: Math.min(half, hy) * 0.06, color: BODY.chip, metal: BODY.chip, cap: 0, pad: 0, main: true });
+      const first = count > 3 ? part.pads.findIndex((p) => p.name === "1") : -1;
+      if (first >= 0) {
+        const r = Math.min(Math.min(half, hy) * 0.12, 8);
+        const spot = place(middle + Math.sign(pins[first].u - middle) * (half - r * 2.2), Math.min(Math.max(pins[first].v, v - hy + r * 2.2), v + hy - r * 2.2));
+        out.push({ ...spot, hx: r, hy: r, radius: r, color: MARKING, metal: MARKING, cap: 0, pad: 0 });
+      }
+      return out;
+    }
+    return null;
+  }
+
   /* Boxes to draw for a part, lowest first. `cap` is the length of the metal
    * ends. `pad` is half the size of the pads below, which the body must not hide
-   * from a close look, or 0 where the body leaves them readable. */
+   * from a close look, or 0 where the body leaves them readable. `main` marks the
+   * body itself where it is not the first. */
   function shapesOf(part, nets) {
     if (part.pads.length < 2 || NO_BODY.test(part.name) || NO_BODY.test(part.package)) return [];
-    return part.pads.length === 2 ? twoPins(part, nets) : chip(part);
+    return part.pads.length === 2 ? twoPins(part, nets) : legged(part) || chip(part);
   }
 
   return { shapesOf, kindOf };

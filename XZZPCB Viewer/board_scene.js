@@ -523,8 +523,9 @@ const BoardScene = (() => {
     for (const part of board.parts) {
       if (!part.box) continue;
       const shapes = Components.shapesOf(part, nets);
-      if (!shapes.length || (part.pads.length > 2 && surrounds(part, shapes[0], grid))) continue;
-      part.body = shapes[0];
+      const body = shapes.find((s) => s.main) || shapes[0];
+      if (!body || (part.pads.length > 2 && surrounds(part, body, grid))) continue;
+      part.body = body;
       const group = groupOf(part.bottomSide ? "C:bottom" : "C:top");
       for (const s of shapes) group.add(s.x, s.y, s.hx, s.hy, s.cos, s.sin, s.radius, s.cap, s.pad, 0, tag(part, SHAPE.component), pack(s.color), pack(s.metal));
     }
