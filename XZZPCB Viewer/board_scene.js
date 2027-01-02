@@ -7,6 +7,7 @@
 
 const BoardScene = (() => {
   const Fold = typeof BoardFold !== "undefined" ? BoardFold : require("./board_fold.js");
+  const Components = typeof BoardComponents !== "undefined" ? BoardComponents : require("./board_components.js");
   const Meta = typeof XzzMetadata !== "undefined" ? XzzMetadata : require("./xzz_metadata.js");
   const MIL = 10000;
   const BOTTOM = 16;
@@ -16,7 +17,7 @@ const BoardScene = (() => {
   // 13 values of 4 bytes: x, y, half width, half height, cos, sin, corner radius,
   // hole half width, hole half height, net, part and shape, color A, color B.
   const STRIDE = 13;
-  const SHAPE = { box: 0, octagon: 1, via: 2 };
+  const SHAPE = { box: 0, octagon: 1, via: 2, component: 3 };
   const MEASURED = 4; // Flag next to the shape
 
   const COPPER = [
@@ -346,6 +347,17 @@ const BoardScene = (() => {
     return [pad.top, pad.inner, pad.bottomOutline].reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a));
   }
 
+  // Frames and sockets with other parts inside would hide them.
+  function surrounds(part, body, grid) {
+    const r = Math.hypot(body.hx, body.hy);
+    const inside = new Set();
+    for (const o of grid.query(body.x - r, body.y - r, body.x + r, body.y + r)) {
+      if (o.kind !== "part" || o.ref === part || o.ref.bottomSide !== part.bottomSide || o.ref.pads.length < 2) continue;
+      if (distance({ ...body, kind: "pad" }, o.x, o.y) < 0) inside.add(o.ref);
+    }
+    return inside.size > 1;
+  }
+
   // `missing` holds drilled pads to repeat on the other copy, from BoardFold.missingHoles.
   function build(board, meta, missing = []) {
     const nets = buildNets(board, meta);
@@ -506,6 +518,15 @@ const BoardScene = (() => {
       if (!box) continue;
       part.box = { x: (box.lo[0] + box.hi[0]) / 2, y: (box.lo[1] + box.hi[1]) / 2, hx: (box.hi[0] - box.lo[0]) / 2, hy: (box.hi[1] - box.lo[1]) / 2 };
       grid.add({ kind: "part", ref: part, group: part.bottomSide ? "parts:bottom" : "parts:top", ...part.box, cos: 1, sin: 0, radius: 0 });
+    }
+
+    for (const part of board.parts) {
+      if (!part.box) continue;
+      const shapes = Components.shapesOf(part, nets);
+      if (!shapes.length || (part.pads.length > 2 && surrounds(part, shapes[0], grid))) continue;
+      part.body = shapes[0];
+      const group = groupOf(part.bottomSide ? "C:bottom" : "C:top");
+      for (const s of shapes) group.add(s.x, s.y, s.hx, s.hy, s.cos, s.sin, s.radius, s.cap, s.pad, 0, tag(part, SHAPE.component), pack(s.color), pack(s.metal));
     }
 
     const texts = board.texts

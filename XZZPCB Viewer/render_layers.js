@@ -29,7 +29,7 @@
   const layerOn = new Map();
   let frontLayer = null;
   const options = {
-    body: true, pads: true, vias: true, partOutlines: true, farSide: false, width: 1,
+    body: true, pads: true, components: true, vias: true, partOutlines: true, farSide: false, width: 1,
     partNames: true, padLabels: true, readings: true, viaLayers: true, boardText: true, partText: false,
     readable: true, measured: false, connections: true,
   };
@@ -130,8 +130,8 @@
   // Folding can bring layers that the drawn board lacks. They start out shown.
   const isOn = (l) => layerOn.get(l) ?? !isCopper(l);
   const sideOf = (key) => {
-    if (key === "pads:top" || key === "parts:top") return "top";
-    if (key === "pads:bottom" || key === "parts:bottom") return "bottom";
+    if (key === "pads:top" || key === "parts:top" || key === "C:top") return "top";
+    if (key === "pads:bottom" || key === "parts:bottom" || key === "C:bottom") return "bottom";
     const layer = Number(key.slice(key.startsWith("pads:") ? 5 : 1));
     return [17, 19, 21].includes(layer) ? "top" : [18, 20, 22].includes(layer) ? "bottom" : null;
   };
@@ -140,6 +140,8 @@
   function shows(key) {
     if (turnedAway(key) && !options.farSide) return false;
     if (key[0] === "P") return options.partOutlines;
+    // Bodies would cover the colors that show what was measured.
+    if (key[0] === "C") return options.components && !options.measured && !turnedAway(key);
     if (key[0] === "L") return isOn(Number(key.slice(1)));
     if (key[0] === "V") {
       if (!options.vias) return false;
@@ -217,6 +219,7 @@
     pads.sort((a, b) => (a === "pads:through" ? 1 : 0) - (b === "pads:through" ? 1 : 0));
     for (const key of pads) if (!turnedAway(key)) add(key, { minAlpha: 0.7 });
     for (const key of vias) add(key, { minAlpha: 0.15 });
+    for (const key of ["C:bottom", "C:top"]) add(key, { sheet: "components", minHalf: 0.35 * dpr, minAlpha: 0.7 });
     for (const l of [30, 28]) add(`L${l}`, { sheet: "edge", opacity: 1, minHalf: 0.7 * dpr, minAlpha: 1 });
     if (marking) {
       const mark = (group, color) => {
@@ -262,6 +265,7 @@
       body: options.body ? BODY : null,
       measured: options.measured,
       scale: view.k * dpr,
+      clear: BoardLabels.CLEAR_PX * dpr,
       view: new Float32Array([a * sx, b * sy, 0, c * sx, d * sy, 0, (2 * view.tx) / w - 1, 1 - (2 * view.ty) / h, 1]),
       passes: passes(dpr),
     });
@@ -578,7 +582,7 @@
     }
     out.push(el("h2", {}, "Board"));
     if (scene.body.length) out.push(toggle("Board body", "body", BODY));
-    out.push(toggle("Pads", "pads", BoardScene.PAD.signal), toggle("Part outlines", "partOutlines", BoardScene.PART_OUTLINE[17]));
+    out.push(toggle("Pads", "pads", BoardScene.PAD.signal), toggle("Components", "components", "#ab8b72"), toggle("Part outlines", "partOutlines", BoardScene.PART_OUTLINE[17]));
     if (scene.vias.length) out.push(toggle("Vias", "vias", "#9aa4ae", true));
     for (const l of all.filter((n) => !isCopper(n))) out.push(check(l === 17 && mode === "drawn" && !all.includes(18) ? "Silkscreen" : BoardScene.layerName(l), isOn(l), (v) => layerOn.set(l, v), BoardScene.layerColor(l)));
     if (mode !== "drawn") out.push(toggle("Show the other side faintly", "farSide"));

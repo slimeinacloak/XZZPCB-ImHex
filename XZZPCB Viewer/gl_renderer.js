@@ -27,6 +27,7 @@ const GlRenderer = (() => {
   uniform vec4 u_measuredColor;
   uniform usampler2D u_state; // one texel per net, then one per part
   uniform int u_partOffset;
+  uniform float u_clear;     // pads below bodies of this half size in pixels can be read
   out vec2 v_pos;
   flat out vec2 v_half;
   flat out vec3 v_round;
@@ -67,8 +68,12 @@ const GlRenderer = (() => {
       round_.x += more;
       v_alpha = 1.0;
     }
+    // A body gives way once the pads below it are large enough to read,
+    // and its round pin 1 mark goes with it.
+    if (shape == 3u && a_round.z > 0.0) v_alpha *= mix(1.0, a_round.x < thin * 0.9 ? 0.16 : 0.0, smoothstep(u_clear * 0.5, u_clear, a_round.z * u_scale));
+    float shadow = shape == 3u ? min(thin * 0.3, 6.0) : 0.0;
     vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
-    v_pos = corner * (h + 1.0 / u_scale);
+    v_pos = corner * (h + shadow + 1.0 / u_scale);
     vec2 world = a_center + vec2(v_pos.x * a_dir.x - v_pos.y * a_dir.y, v_pos.x * a_dir.y + v_pos.y * a_dir.x);
     gl_Position = vec4((u_view * vec3(world, 1.0)).xy, 0.0, 1.0);
     v_half = h;
@@ -102,6 +107,26 @@ const GlRenderer = (() => {
     vec2 q = abs(p) - h + r;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
   }
+  // A body seen from above, lit from the upper left, with its shadow on the board.
+  vec4 component(float d) {
+    float thin = min(v_half.x, v_half.y);
+    vec2 slope = vec2(dFdx(d), dFdy(d)) * u_scale;
+    float light = dot(slope, vec2(-0.55, 0.83));
+    float cover = clamp(0.5 - d * u_scale, 0.0, 1.0);
+    vec3 c = v_colorA.rgb;
+    float bevel = min(thin * 0.2, 5.0);
+    if (v_round.y > 0.0) {
+      float end = abs(v_pos.x) - (v_half.x - v_round.y);
+      float metal = clamp(end * u_scale + 0.5, 0.0, 1.0);
+      c = mix(c * (1.0 - 0.3 * smoothstep(-thin * 0.12, 0.0, end)), v_colorB.rgb, metal);
+      bevel = thin * 0.35;
+    }
+    float rim = smoothstep(-bevel, 0.0, d);
+    c *= 1.0 + rim * light * 0.3;
+    float shadow = min(thin * 0.3, 6.0);
+    float dark = 0.5 * (1.0 - smoothstep(0.0, shadow, d)) * (1.0 - cover);
+    return vec4(c * cover, cover + dark) * v_alpha;
+  }
   void main() {
     float d = box(v_pos, v_half, v_round.x);
     if (v_shape == 1u) {
@@ -109,6 +134,10 @@ const GlRenderer = (() => {
       vec2 a = abs(v_pos);
       float cut = min(v_half.x, v_half.y) * 0.5;
       d = max(d, (a.x + a.y - v_half.x - v_half.y + cut) * 0.70710678);
+    }
+    if (v_shape == 3u) {
+      color = component(d);
+      return;
     }
     float cover = clamp(0.5 - d * u_scale, 0.0, 1.0);
     if (cover <= 0.0) discard;
@@ -264,7 +293,8 @@ const GlRenderer = (() => {
     }
 
     /* `frame` holds: view (column-major mat3), scale (device pixels per mil),
-     * background, body (color or null), measured, passes: a list of
+     * background, body (color or null), measured, clear (half size in device pixels at
+     * which pads show through the component above them), passes: a list of
      * { group, opacity, sheet, minHalf, minAlpha, width, marked, mark }. Passes in
      * a row with the same sheet become see-through as one. */
     draw(frame) {
@@ -289,6 +319,7 @@ const GlRenderer = (() => {
       gl.uniform1i(u.u_marks, this.hasMarks ? 1 : 0);
       gl.uniform1i(u.u_measured, frame.measured ? 1 : 0);
       gl.uniform4fv(u.u_measuredColor, rgba("#39ff88"));
+      gl.uniform1f(u.u_clear, frame.clear);
       gl.uniform4fv(u.u_hole, rgba(frame.background));
       const { passes } = frame;
       passes.forEach((pass, i) => {

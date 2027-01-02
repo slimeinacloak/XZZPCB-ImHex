@@ -5,6 +5,7 @@
 "use strict";
 
 const BoardLabels = (() => {
+  const CLEAR_PX = 6; // Pads of this half size show through the chip above them
   const SANS = "'Arial Narrow', 'Roboto Condensed', 'Helvetica Neue', Arial, sans-serif";
   const MONO = "'DejaVu Sans Mono', Menlo, Consolas, monospace";
   // Stored text runs 0.83 times its height per letter, which a monospaced font
@@ -56,12 +57,17 @@ const BoardLabels = (() => {
         if (!visible(x, y, Math.max(o.hx, o.hy) * k)) continue;
         const net = scene.nets.get(pad.net);
         const marked = selection.nets.has(pad.net) || selection.parts.has(pad.part);
+        const body = pad.part?.body && shows(pad.part.bottomSide ? "C:bottom" : "C:top") ? pad.part.body : null;
+        // Nothing to label while the chip above still hides the pad.
+        if (body?.pad > 0 && !marked && body.pad * k < CLEAR_PX * 0.8 && BoardScene.distance(body, o.x, o.y) < 0) continue;
         ctx.globalAlpha = dimmed && !marked ? 0.3 : 1;
         const measured = options.measured && (pad.info.reading || net.voltage || net.note || net.alias);
         const light = !marked && !measured && (net.open || net.ground);
         ctx.fillStyle = light ? "#f2f5f8" : "#14100a";
         // Keeps the letters apart from a via inside the pad.
-        ctx.strokeStyle = marked ? "#ffe14d" : measured ? "#39ff88" : net.open ? BoardScene.PAD.open : net.ground ? BoardScene.PAD.ground : BoardScene.PAD.signal;
+        const covered = body?.cap > 0;
+        if (covered && !marked) ctx.fillStyle = "#14100a";
+        ctx.strokeStyle = covered && !marked ? "#cfd1d4" : marked ? "#ffe14d" : measured ? "#39ff88" : net.open ? BoardScene.PAD.open : net.ground ? BoardScene.PAD.ground : BoardScene.PAD.signal;
         if (padLabel(ctx, pad, net, options, x, y, extent(o), o)) labelled.add(pad);
       }
     }
@@ -284,5 +290,5 @@ const BoardLabels = (() => {
     ctx.restore();
   }
 
-  return { draw, drawConnections, drawFrame, joinPoints };
+  return { CLEAR_PX, draw, drawConnections, drawFrame, joinPoints };
 })();
