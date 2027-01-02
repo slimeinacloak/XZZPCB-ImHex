@@ -342,16 +342,16 @@
     applySelection();
   }
 
-  function selectPad(pad, show = false) {
-    if (show) reveal([pad.shape]);
-    selectNet(pad.net, pad.shape);
+  function selectPad(pad, show = false, shape = pad.shape) {
+    if (show) reveal([shape]);
+    selectNet(pad.net, shape);
     selection.about = { pad, net: scene.nets.get(pad.net), part: pad.part };
     showDetails();
   }
 
   function selectObject(o) {
     if (!o) clearSelection();
-    else if (o.kind === "pad") selectPad(o.ref);
+    else if (o.kind === "pad") selectPad(o.ref, false, o);
     else if (o.kind === "part") selectPart(o.ref);
     else {
       selectNet(o.ref.net, o.kind === "via" ? o : null);
@@ -678,7 +678,16 @@
     const shown = scenes;
     setTimeout(() => {
       try {
-        const folded = BoardFold.fold(board);
+        const plan = BoardFold.plan(board);
+        const missing = BoardFold.missingHoles(board, plan);
+        const folded = BoardFold.fold(board, plan);
+        if (scenes === shown && missing.length) {
+          scenes.drawn = BoardScene.build(board, file.meta, missing);
+          const before = scene;
+          setScene(scenes.drawn);
+          if (selection.about) carrySelection(before, scene);
+          requestRender();
+        }
         if (folded && scenes === shown) {
           scenes.folded = BoardScene.build(folded, file.meta);
           showSides();

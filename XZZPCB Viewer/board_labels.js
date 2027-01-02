@@ -49,8 +49,8 @@ const BoardLabels = (() => {
     const labelled = new Set(); // Pads that carry a label
     ctx.lineJoin = "round";
     if (options.padLabels || options.readings) {
-      for (const pad of scene.board.pads) {
-        const o = pad.shape;
+      for (const o of [...scene.board.pads.map((p) => p.shape), ...scene.twins]) {
+        const pad = o.ref;
         if (Math.min(o.hx, o.hy) * k < 6 || !shows(o.group)) continue;
         const [x, y] = view.toCss(o.x, o.y);
         if (!visible(x, y, Math.max(o.hx, o.hy) * k)) continue;

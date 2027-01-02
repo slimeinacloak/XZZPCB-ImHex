@@ -11,6 +11,7 @@ const BoardFold = (() => {
   const MIL = 10000;
   const LAYER = { top: 1, bottom: 16, outline: 28 };
   // Copies are redrawn by hand in some files and drift by a few mils.
+  const THROUGH = 34;
   const TOLERANCE = 6;
   // Outline drift that still counts as the same shape, at half weight.
   const LOOSE = 25;
@@ -742,8 +743,27 @@ const BoardFold = (() => {
 
   /* Returns a board with both sides in register, or null when the drawing is
    * not two copies. Objects of the bottom side carry `bottom`. */
-  function fold(board) {
-    const { folds, islands, edges } = plan(board);
+  /* Files store most drilled pads on one copy only. Returns the missing ones as
+   * { pad, drawn }, where `drawn` is the pad moved onto the other copy. */
+  function missingHoles(board, { folds, islands }) {
+    const holes = board.pads.filter((p) => p.holeX > 0 || p.layer === THROUGH);
+    const drilled = new PointGrid(holes.map((p) => mil(p.x, p.y)), SAME_SPOT);
+    const out = [];
+    for (const pad of holes) {
+      const at = mil(pad.x, pad.y);
+      const island = islands.length ? nearestIsland(islands, at) : null;
+      const inside = (region) => (region.island === null || region.island === island) && (!region.half || owns(region.half, at));
+      const f = folds.find(({ top, bottom }) => inside(top) || inside(bottom));
+      if (!f) continue;
+      const fromTop = inside(f.top);
+      const drawn = { ...moveItem(fromTop ? inverse(f.toTop) : f.toTop, pad), bottom: fromTop };
+      if (!drilled.nearest(mil(drawn.x, drawn.y))) out.push({ pad, drawn });
+    }
+    return out;
+  }
+
+  function fold(board, planned = plan(board)) {
+    const { folds, islands, edges } = planned;
     if (!folds.length) return null;
     const foldAt = (p) => {
       const island = islands.length ? nearestIsland(islands, p) : null;
@@ -815,7 +835,7 @@ const BoardFold = (() => {
     return out;
   }
 
-  return { fold, plan, findIslands, encloses, makeEdge, bboxOf, sweep };
+  return { fold, plan, missingHoles, findIslands, encloses, makeEdge, bboxOf, sweep };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = BoardFold;

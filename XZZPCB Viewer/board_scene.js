@@ -346,7 +346,8 @@ const BoardScene = (() => {
     return [pad.top, pad.inner, pad.bottomOutline].reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a));
   }
 
-  function build(board, meta) {
+  // `missing` holds drilled pads to repeat on the other copy, from BoardFold.missingHoles.
+  function build(board, meta, missing = []) {
     const nets = buildNets(board, meta);
     const netOf = (item) => nets.get(item.net);
 
@@ -450,13 +451,15 @@ const BoardScene = (() => {
       }
     };
 
-    for (const pad of board.pads) {
+    const twins = [];
+    for (const { pad, drawn } of [...board.pads.map((p) => ({ pad: p, drawn: null })), ...missing]) {
       const net = netOf(pad);
       const through = pad.layer === 34 || pad.holeX > 0;
       const bottom = pad.bottom === true || pad.layer === BOTTOM;
       const group = through ? "pads:through" : bottom ? "pads:bottom" : pad.layer === 1 ? "pads:top" : `pads:${pad.layer}`;
-      const outline = padOutline(pad);
-      const angle = ((pad.rotation / MIL) * Math.PI) / 180;
+      const placed = drawn || pad;
+      const outline = padOutline(placed);
+      const angle = ((placed.rotation / MIL) * Math.PI) / 180;
       const holeX = pad.holeX / MIL / 2;
       const holeY = (pad.holeY || pad.holeX) / MIL / 2;
       const hx = Math.max(outline.w / MIL / 2, holeX, 1);
@@ -468,12 +471,16 @@ const BoardScene = (() => {
       const bare = holeX > 0 && holeX >= hx * 0.98;
       const other = pad.layer > BOTTOM && pad.layer !== 34;
       const color = pack(bare ? PAD.hole : other ? layerColor(pad.layer) : net.open ? PAD.open : net.ground ? PAD.ground : PAD.signal);
-      const o = { kind: "pad", ref: pad, group, x: sx(pad.x), y: sy(pad.y), hx, hy, cos: Math.cos(angle), sin: Math.sin(angle), radius };
+      const o = { kind: "pad", ref: pad, group, x: sx(placed.x), y: sy(placed.y), hx, hy, cos: Math.cos(angle), sin: Math.sin(angle), radius };
       const measured = pad.info.reading || net.voltage || net.note || net.alias ? MEASURED : 0;
       const ring = bare ? 0.9 : 1;
       groupOf(group).add(o.x, o.y, hx, hy, o.cos, o.sin, radius, holeX * ring, holeY * ring, pad.net, tag(pad.part, shape | measured), color, color);
-      pad.shape = o;
       grid.add(o);
+      if (drawn) {
+        twins.push(o);
+        continue;
+      }
+      pad.shape = o;
       if (pad.part) grow(pad.part, o.x, o.y, Math.abs(hx * o.cos) + Math.abs(hy * o.sin), Math.abs(hx * o.sin) + Math.abs(hy * o.cos));
     }
     for (const s of board.segments) {
@@ -535,7 +542,7 @@ const BoardScene = (() => {
     }
 
     return {
-      board, meta, nets, groups, grid, vias, texts, body, bounds, byName,
+      board, meta, nets, groups, grid, vias, twins, texts, body, bounds, byName,
       instances: floats, origin: [ox, oy],
       copper: [...copperUsed].sort((a, b) => a - b),
       measured: pads.some((p) => p.info.reading) || [...nets.values()].some((n) => n.voltage || n.note || n.alias),
